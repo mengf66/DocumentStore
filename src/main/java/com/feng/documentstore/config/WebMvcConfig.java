@@ -23,10 +23,10 @@ public class WebMvcConfig implements WebMvcConfigurer {
                 .addPathPatterns("/**") // 拦截所有请求
                 .order(1); // 先执行IP拦截
 
-        // 注册JWT拦截器（顺序2）
+        // 注册JWT拦截器（顺序2）。只放行 L1；/share/claim/** 必须登录，由拦截器 401。
         registry.addInterceptor(jwtInterceptor)
                 .addPathPatterns("/**") // 拦截所有请求
-                .excludePathPatterns("/user/login", "/user/register") // 排除登录和注册路径
+                .excludePathPatterns("/user/login", "/user/register", "/share/public/**")
                 .order(2); // 后执行JWT拦截
     }
 }

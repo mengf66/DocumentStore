@@ -249,6 +249,10 @@ class AuthorizationServiceTest {
         assertAllowed(RESOURCE_ID, AuthzConstants.ACTION_PURGE, AuthzConstants.REL_OWNER);
     }
 
+    /**
+     * Regression: a direct USER relation (ACL share or L2 claim) allows the action
+     * without org membership. Department and governance paths still require membership.
+     */
     @Test
     void nonMember_withDirectUserViewer_allowsRead() {
         stubActiveUser();
@@ -261,7 +265,10 @@ class AuthorizationServiceTest {
                 relation(9006L, RESOURCE_ID, AuthzConstants.SUBJECT_USER, USER_ID, AuthzConstants.REL_VIEWER)));
 
         assertTrue(authorizationService.can(USER_ID, ORG_ID, RESOURCE_ID, AuthzConstants.ACTION_READ));
-        assertAllowed(RESOURCE_ID, AuthzConstants.ACTION_READ, AuthzConstants.REL_VIEWER);
+        AuthorizationDecision read = check(RESOURCE_ID, AuthzConstants.ACTION_READ);
+        assertTrue(read.isAllowed());
+        assertEquals(AuthzConstants.REL_VIEWER, read.getMatchedRelation());
+        assertEquals(AuthorizationDecision.REASON_ALLOWED_BY_DIRECT_RELATION, read.getReasonCode());
         assertFalse(authorizationService.can(USER_ID, ORG_ID, RESOURCE_ID, AuthzConstants.ACTION_EDIT));
     }
 

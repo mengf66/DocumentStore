@@ -214,6 +214,7 @@ public class AuthorizationServiceImpl implements AuthorizationService {
             if (!relationGrants(rel.getRelation(), action)) {
                 continue;
             }
+            // Direct USER grants do not require org membership (point-name share and L2 claim).
             if (AuthzConstants.SUBJECT_USER.equals(rel.getSubjectType()) && userId.equals(rel.getSubjectId())) {
                 return rel;
             }
