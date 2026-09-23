@@ -263,10 +263,12 @@ public class ResourceServiceImpl implements ResourceService {
             if (!AuthzConstants.STATUS_ACTIVE.equals(root.getStatus()) || !node.getSpaceId().equals(root.getSpaceId())) {
                 throw new BusinessException(ErrorCode.CONFLICT);
             }
+            // Parent is unavailable. INHERIT on the space root would apply root VIEWER.
             UpdateWrapper<ResourceNode> uw = new UpdateWrapper<ResourceNode>();
             uw.eq("id", resourceId)
                     .eq("organization_id", organizationId)
                     .set("parent_id", rootId)
+                    .set("inheritance_mode", AuthzConstants.RESTRICTED)
                     .set("updated_at", now);
             resourceNodeMapper.update(null, uw);
             rebuildClosure(resourceId, rootId);

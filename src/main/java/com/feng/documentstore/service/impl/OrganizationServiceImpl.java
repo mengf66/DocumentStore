@@ -9,12 +9,18 @@ import com.feng.documentstore.mapper.DepartmentMapper;
 import com.feng.documentstore.mapper.DepartmentMemberMapper;
 import com.feng.documentstore.mapper.OrganizationMapper;
 import com.feng.documentstore.mapper.OrganizationMemberMapper;
+import com.feng.documentstore.mapper.ResourceNodeMapper;
+import com.feng.documentstore.mapper.ResourceRelationMapper;
 import com.feng.documentstore.mapper.RoleAssignmentMapper;
+import com.feng.documentstore.mapper.SpaceMapper;
 import com.feng.documentstore.model.domain.Department;
 import com.feng.documentstore.model.domain.DepartmentMember;
 import com.feng.documentstore.model.domain.Organization;
 import com.feng.documentstore.model.domain.OrganizationMember;
+import com.feng.documentstore.model.domain.ResourceNode;
+import com.feng.documentstore.model.domain.ResourceRelation;
 import com.feng.documentstore.model.domain.RoleAssignment;
+import com.feng.documentstore.model.domain.Space;
 import com.feng.documentstore.service.OrganizationService;
 import com.feng.documentstore.service.SpaceService;
 import org.apache.commons.lang3.StringUtils;
@@ -26,8 +32,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -50,6 +60,15 @@ public class OrganizationServiceImpl implements OrganizationService {
 
     @Autowired
     private RoleAssignmentMapper roleAssignmentMapper;
+
+    @Autowired
+    private ResourceRelationMapper resourceRelationMapper;
+
+    @Autowired
+    private ResourceNodeMapper resourceNodeMapper;
+
+    @Autowired
+    private SpaceMapper spaceMapper;
 
     @Lazy
     @Autowired
@@ -116,8 +135,11 @@ public class OrganizationServiceImpl implements OrganizationService {
         if (existing == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
-        // Drop org-scoped roles so hasRole cannot remain true after leave
-        revokeOrgScopedRoles(userId, orgId);
+        // Already-LEFT rows still need role, department, and team-grant cleanup.
+        List<Long> deptIds = departmentIds(orgId);
+        revokeOrgScopedRoles(userId, orgId, deptIds);
+        leaveDepartmentMemberships(userId, deptIds);
+        revokeTeamUserRelations(userId, orgId);
         if (AuthzConstants.STATUS_LEFT.equals(existing.getStatus())) {
             return;
         }
@@ -304,7 +326,7 @@ public class OrganizationServiceImpl implements OrganizationService {
      * Delete role_assignment rows for user within this organization:
      * CLUB_ADMIN on the org, and DEPARTMENT_LEADER on any department of the org.
      */
-    private void revokeOrgScopedRoles(Long userId, Long orgId) {
+    private void revokeOrgScopedRoles(Long userId, Long orgId, List<Long> deptIds) {
         roleAssignmentMapper.delete(
                 new LambdaQueryWrapper<RoleAssignment>()
                         .eq(RoleAssignment::getUserId, userId)
@@ -312,17 +334,7 @@ public class OrganizationServiceImpl implements OrganizationService {
                         .eq(RoleAssignment::getScopeType, AuthzConstants.SCOPE_ORGANIZATION)
                         .eq(RoleAssignment::getScopeId, orgId));
 
-        List<Department> depts = departmentMapper.selectList(
-                new LambdaQueryWrapper<Department>()
-                        .eq(Department::getOrganizationId, orgId));
-        if (depts == null || depts.isEmpty()) {
-            return;
-        }
-        List<Long> deptIds = depts.stream()
-                .map(Department::getId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toList());
-        if (deptIds.isEmpty()) {
+        if (deptIds == null || deptIds.isEmpty()) {
             return;
         }
         roleAssignmentMapper.delete(
@@ -331,6 +343,137 @@ public class OrganizationServiceImpl implements OrganizationService {
                         .eq(RoleAssignment::getRoleCode, AuthzConstants.ROLE_DEPARTMENT_LEADER)
                         .eq(RoleAssignment::getScopeType, AuthzConstants.SCOPE_DEPARTMENT)
                         .in(RoleAssignment::getScopeId, deptIds));
+    }
+
+    /**
+     * Rejoin must not restore department read. Mark every department_member in this org LEFT.
+     */
+    private void leaveDepartmentMemberships(Long userId, List<Long> deptIds) {
+        if (deptIds == null || deptIds.isEmpty()) {
+            return;
+        }
+        UpdateWrapper<DepartmentMember> uw = new UpdateWrapper<>();
+        uw.eq("user_id", userId)
+                .in("department_id", deptIds)
+                .set("status", AuthzConstants.STATUS_LEFT)
+                .set("left_at", new Date());
+        departmentMemberMapper.update(null, uw);
+    }
+
+    /**
+     * Direct USER grants do not require org membership. Revoke team-space rows so an ex-member
+     * cannot keep EDITOR/OWNER. Personal-space relations stay.
+     */
+    private void revokeTeamUserRelations(Long userId, Long orgId) {
+        List<ResourceRelation> relations = resourceRelationMapper.selectList(
+                new LambdaQueryWrapper<ResourceRelation>()
+                        .eq(ResourceRelation::getOrganizationId, orgId)
+                        .eq(ResourceRelation::getSubjectType, AuthzConstants.SUBJECT_USER)
+                        .eq(ResourceRelation::getSubjectId, userId)
+                        .eq(ResourceRelation::getStatus, AuthzConstants.STATUS_ACTIVE));
+        if (relations == null || relations.isEmpty()) {
+            return;
+        }
+        List<Long> resourceIds = new ArrayList<>();
+        for (ResourceRelation rel : relations) {
+            if (rel.getResourceId() != null && !resourceIds.contains(rel.getResourceId())) {
+                resourceIds.add(rel.getResourceId());
+            }
+        }
+        if (resourceIds.isEmpty()) {
+            return;
+        }
+        Map<Long, Long> spaceIdByResource = spaceIdByResource(orgId, resourceIds);
+        Set<Long> teamSpaceIds = teamSpaceIds(orgId, spaceIdByResource);
+        if (teamSpaceIds.isEmpty()) {
+            return;
+        }
+        List<Long> revokeIds = new ArrayList<>();
+        for (ResourceRelation rel : relations) {
+            if (rel.getId() == null || rel.getResourceId() == null) {
+                continue;
+            }
+            Long spaceId = spaceIdByResource.get(rel.getResourceId());
+            if (spaceId != null && teamSpaceIds.contains(spaceId)) {
+                revokeIds.add(rel.getId());
+            }
+        }
+        if (revokeIds.isEmpty()) {
+            return;
+        }
+        UpdateWrapper<ResourceRelation> uw = new UpdateWrapper<>();
+        uw.in("id", revokeIds)
+                .eq("organization_id", orgId)
+                .eq("subject_type", AuthzConstants.SUBJECT_USER)
+                .eq("subject_id", userId)
+                .eq("status", AuthzConstants.STATUS_ACTIVE)
+                .set("status", AuthzConstants.STATUS_REVOKED)
+                .set("revoked_at", new Date());
+        resourceRelationMapper.update(null, uw);
+    }
+
+    private Map<Long, Long> spaceIdByResource(Long orgId, List<Long> resourceIds) {
+        List<ResourceNode> nodes = resourceNodeMapper.selectBatchIds(resourceIds);
+        Map<Long, Long> spaceIdByResource = new HashMap<>();
+        if (nodes == null) {
+            return spaceIdByResource;
+        }
+        for (ResourceNode node : nodes) {
+            if (node == null || node.getId() == null || node.getSpaceId() == null) {
+                continue;
+            }
+            if (node.getOrganizationId() != null && !orgId.equals(node.getOrganizationId())) {
+                continue;
+            }
+            spaceIdByResource.put(node.getId(), node.getSpaceId());
+        }
+        return spaceIdByResource;
+    }
+
+    /**
+     * DEPARTMENT and CLUB spaces only. Personal-space relations are left active.
+     */
+    private Set<Long> teamSpaceIds(Long orgId, Map<Long, Long> spaceIdByResource) {
+        List<Long> spaceIds = new ArrayList<>();
+        for (Long spaceId : spaceIdByResource.values()) {
+            if (spaceId != null && !spaceIds.contains(spaceId)) {
+                spaceIds.add(spaceId);
+            }
+        }
+        if (spaceIds.isEmpty()) {
+            return Collections.emptySet();
+        }
+        List<Space> spaces = spaceMapper.selectBatchIds(spaceIds);
+        Set<Long> teamSpaceIds = new HashSet<>();
+        if (spaces == null) {
+            return teamSpaceIds;
+        }
+        for (Space space : spaces) {
+            if (space == null || space.getId() == null) {
+                continue;
+            }
+            if (space.getOrganizationId() != null && !orgId.equals(space.getOrganizationId())) {
+                continue;
+            }
+            if (AuthzConstants.SPACE_DEPARTMENT.equals(space.getType())
+                    || AuthzConstants.SPACE_CLUB.equals(space.getType())) {
+                teamSpaceIds.add(space.getId());
+            }
+        }
+        return teamSpaceIds;
+    }
+
+    private List<Long> departmentIds(Long orgId) {
+        List<Department> depts = departmentMapper.selectList(
+                new LambdaQueryWrapper<Department>()
+                        .eq(Department::getOrganizationId, orgId));
+        if (depts == null || depts.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return depts.stream()
+                .map(Department::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
     }
 
     private void requireClubAdmin(Long operatorId, Long orgId) {
