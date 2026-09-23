@@ -1,7 +1,47 @@
--- user 扩展（已有表则 ALTER；注意备份）
-ALTER TABLE `user`
-  ADD COLUMN `status` VARCHAR(32) NOT NULL DEFAULT 'ACTIVE' AFTER `password`,
-  ADD COLUMN `token_version` INT NOT NULL DEFAULT 0 AFTER `status`;
+-- user 扩展：幂等处理 status / token_version（greenfield ADD，brownfield MODIFY）
+-- 注意备份。可重复执行。
+DROP PROCEDURE IF EXISTS `sp_permission_v1_migrate_user`;
+DELIMITER $$
+CREATE PROCEDURE `sp_permission_v1_migrate_user`()
+BEGIN
+  DECLARE v_status_type VARCHAR(64) DEFAULT NULL;
+  DECLARE v_has_token INT DEFAULT 0;
+
+  SELECT DATA_TYPE INTO v_status_type
+    FROM information_schema.COLUMNS
+   WHERE TABLE_SCHEMA = DATABASE()
+     AND TABLE_NAME = 'user'
+     AND COLUMN_NAME = 'status'
+   LIMIT 1;
+
+  IF v_status_type IS NULL THEN
+    ALTER TABLE `user`
+      ADD COLUMN `status` VARCHAR(32) NOT NULL DEFAULT 'ACTIVE' AFTER `password`;
+  ELSE
+    -- brownfield: tinyint/other or already varchar — normalize type + backfill
+    ALTER TABLE `user`
+      MODIFY COLUMN `status` VARCHAR(32) NOT NULL DEFAULT 'ACTIVE';
+    UPDATE `user`
+       SET `status` = 'ACTIVE'
+     WHERE `status` IS NULL
+        OR `status` = ''
+        OR `status` REGEXP '^[0-9]+$';
+  END IF;
+
+  SELECT COUNT(*) INTO v_has_token
+    FROM information_schema.COLUMNS
+   WHERE TABLE_SCHEMA = DATABASE()
+     AND TABLE_NAME = 'user'
+     AND COLUMN_NAME = 'token_version';
+
+  IF v_has_token = 0 THEN
+    ALTER TABLE `user`
+      ADD COLUMN `token_version` INT NOT NULL DEFAULT 0 AFTER `status`;
+  END IF;
+END$$
+DELIMITER ;
+CALL `sp_permission_v1_migrate_user`();
+DROP PROCEDURE IF EXISTS `sp_permission_v1_migrate_user`;
 
 CREATE TABLE IF NOT EXISTS `organization` (
   `id` BIGINT PRIMARY KEY AUTO_INCREMENT,

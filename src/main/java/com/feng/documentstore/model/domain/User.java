@@ -35,13 +35,13 @@ public class User {
     /**
      * 账号状态 ACTIVE/LOCKED/DISABLED
      */
-    @TableField("status")
+    @TableField(value = "status")
     private String status;
 
     /**
      * JWT 版本，递增后旧令牌失效
      */
-    @TableField("token_version")
+    @TableField(value = "token_version")
     private Integer tokenVersion;
 
     /**
