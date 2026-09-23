@@ -222,9 +222,50 @@ class ShareLinkServiceTest {
     }
 
     @Test
+    void readPublic_maxClaims_incrementsUseCount() {
+        ShareLink link = publicLink();
+        link.setMaxClaims(Integer.valueOf(2));
+        link.setClaimedCount(Integer.valueOf(1));
+        when(shareLinkMapper.selectList(any(Wrapper.class))).thenReturn(Collections.singletonList(link));
+        when(resourceNodeMapper.selectById(RESOURCE_ID)).thenReturn(activeNode());
+        when(shareLinkMapper.update(isNull(), any(Wrapper.class))).thenReturn(1);
+        ShareLink fresh = publicLink();
+        fresh.setMaxClaims(Integer.valueOf(2));
+        fresh.setClaimedCount(Integer.valueOf(2));
+        when(shareLinkMapper.selectById(LINK_ID)).thenReturn(fresh);
+
+        PublicResourceView view = shareLinkService.readPublic(RAW_TOKEN, AuthzConstants.ACTION_READ);
+
+        assertEquals(RESOURCE_ID, view.getId());
+        assertIncrementedTo(2);
+        verify(resourceRelationMapper, never()).insert(any(ResourceRelation.class));
+    }
+
+    @Test
+    void readPublic_recheckAfterIncrement_overCap_isGone() {
+        ShareLink link = publicLink();
+        link.setMaxClaims(Integer.valueOf(1));
+        link.setClaimedCount(Integer.valueOf(0));
+        when(shareLinkMapper.selectList(any(Wrapper.class))).thenReturn(Collections.singletonList(link));
+        when(resourceNodeMapper.selectById(RESOURCE_ID)).thenReturn(activeNode());
+        when(shareLinkMapper.update(isNull(), any(Wrapper.class))).thenReturn(1);
+        ShareLink fresh = publicLink();
+        fresh.setMaxClaims(Integer.valueOf(1));
+        fresh.setClaimedCount(Integer.valueOf(2));
+        when(shareLinkMapper.selectById(LINK_ID)).thenReturn(fresh);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> shareLinkService.readPublic(RAW_TOKEN, AuthzConstants.ACTION_READ));
+
+        assertEquals(ErrorCode.GONE, ex.getErrorCode());
+    }
+
+    @Test
     void readPublic_edit_isForbidden() {
-        when(shareLinkMapper.selectList(any(Wrapper.class)))
-                .thenReturn(Collections.singletonList(publicLink()));
+        ShareLink link = publicLink();
+        link.setMaxClaims(Integer.valueOf(1));
+        link.setClaimedCount(Integer.valueOf(0));
+        when(shareLinkMapper.selectList(any(Wrapper.class))).thenReturn(Collections.singletonList(link));
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> shareLinkService.readPublic(RAW_TOKEN, AuthzConstants.ACTION_EDIT));
@@ -232,6 +273,77 @@ class ShareLinkServiceTest {
         assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
         verify(resourceRelationMapper, never()).insert(any(ResourceRelation.class));
         verify(resourceNodeMapper, never()).selectById(any());
+        verify(shareLinkMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void claim_activeOwner_claimEdit_doesNotDowngradeOrIncrement() {
+        ShareLink link = claimLink(AuthzConstants.LINK_CLAIM_EDIT, AuthzConstants.REL_EDITOR);
+        when(shareLinkMapper.selectList(any(Wrapper.class))).thenReturn(Collections.singletonList(link));
+        when(resourceNodeMapper.selectById(RESOURCE_ID)).thenReturn(activeNode());
+        when(resourceRelationMapper.selectList(any(Wrapper.class))).thenReturn(Collections.singletonList(
+                userRelation(AuthzConstants.REL_OWNER, AuthzConstants.STATUS_ACTIVE)));
+
+        ShareClaimResult result = shareLinkService.claim(CLAIMER_ID, RAW_TOKEN);
+
+        assertEquals(AuthzConstants.REL_OWNER, result.getRelation());
+        assertEquals(RESOURCE_ID, result.getResourceId());
+        verify(resourceRelationMapper, never()).insert(any(ResourceRelation.class));
+        verify(resourceRelationMapper, never()).update(any(), any());
+        verify(shareLinkMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void claim_activeEditor_claimView_doesNotDowngradeOrIncrement() {
+        ShareLink link = claimLink(AuthzConstants.LINK_CLAIM_VIEW, AuthzConstants.REL_VIEWER);
+        when(shareLinkMapper.selectList(any(Wrapper.class))).thenReturn(Collections.singletonList(link));
+        when(resourceNodeMapper.selectById(RESOURCE_ID)).thenReturn(activeNode());
+        when(resourceRelationMapper.selectList(any(Wrapper.class))).thenReturn(Collections.singletonList(
+                userRelation(AuthzConstants.REL_EDITOR, AuthzConstants.STATUS_ACTIVE)));
+
+        ShareClaimResult result = shareLinkService.claim(CLAIMER_ID, RAW_TOKEN);
+
+        assertEquals(AuthzConstants.REL_EDITOR, result.getRelation());
+        verify(resourceRelationMapper, never()).update(any(), any());
+        verify(shareLinkMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void claim_activeViewer_repeatClaimView_doesNotIncrement() {
+        ShareLink link = claimLink(AuthzConstants.LINK_CLAIM_VIEW, AuthzConstants.REL_VIEWER);
+        when(shareLinkMapper.selectList(any(Wrapper.class))).thenReturn(Collections.singletonList(link));
+        when(resourceNodeMapper.selectById(RESOURCE_ID)).thenReturn(activeNode());
+        when(resourceRelationMapper.selectList(any(Wrapper.class))).thenReturn(Collections.singletonList(
+                userRelation(AuthzConstants.REL_VIEWER, AuthzConstants.STATUS_ACTIVE)));
+
+        ShareClaimResult result = shareLinkService.claim(CLAIMER_ID, RAW_TOKEN);
+
+        assertEquals(AuthzConstants.REL_VIEWER, result.getRelation());
+        verify(resourceRelationMapper, never()).update(any(), any());
+        verify(shareLinkMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void claim_activeViewer_claimEdit_upgradesAndCounts() {
+        ShareLink link = claimLink(AuthzConstants.LINK_CLAIM_EDIT, AuthzConstants.REL_EDITOR);
+        when(shareLinkMapper.selectList(any(Wrapper.class))).thenReturn(Collections.singletonList(link));
+        when(resourceNodeMapper.selectById(RESOURCE_ID)).thenReturn(activeNode());
+        when(resourceRelationMapper.selectList(any(Wrapper.class))).thenReturn(Collections.singletonList(
+                userRelation(AuthzConstants.REL_VIEWER, AuthzConstants.STATUS_ACTIVE)));
+        when(shareLinkMapper.update(isNull(), any(Wrapper.class))).thenReturn(1);
+        when(shareLinkMapper.selectById(LINK_ID)).thenReturn(link);
+
+        ShareClaimResult result = shareLinkService.claim(CLAIMER_ID, RAW_TOKEN);
+
+        assertEquals(AuthzConstants.REL_EDITOR, result.getRelation());
+        ArgumentCaptor<Wrapper> captor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(resourceRelationMapper).update(isNull(), captor.capture());
+        @SuppressWarnings("rawtypes")
+        UpdateWrapper relationUpdate = (UpdateWrapper) captor.getValue();
+        assertTrue(paramsContain(relationUpdate.getParamNameValuePairs(), AuthzConstants.REL_EDITOR));
+        assertFalse(paramsContain(relationUpdate.getParamNameValuePairs(), AuthzConstants.REL_VIEWER));
+        verify(resourceRelationMapper, never()).insert(any(ResourceRelation.class));
+        assertIncrementedTo(1);
     }
 
     @Test
@@ -241,6 +353,7 @@ class ShareLinkServiceTest {
         when(resourceNodeMapper.selectById(RESOURCE_ID)).thenReturn(activeNode());
         when(resourceRelationMapper.selectList(any(Wrapper.class))).thenReturn(Collections.emptyList());
         when(shareLinkMapper.update(isNull(), any(Wrapper.class))).thenReturn(1);
+        when(shareLinkMapper.selectById(LINK_ID)).thenReturn(link);
 
         ShareClaimResult result = shareLinkService.claim(CLAIMER_ID, RAW_TOKEN);
 
@@ -267,6 +380,7 @@ class ShareLinkServiceTest {
         when(resourceNodeMapper.selectById(RESOURCE_ID)).thenReturn(activeNode());
         when(resourceRelationMapper.selectList(any(Wrapper.class))).thenReturn(Collections.emptyList());
         when(shareLinkMapper.update(isNull(), any(Wrapper.class))).thenReturn(1);
+        when(shareLinkMapper.selectById(LINK_ID)).thenReturn(link);
 
         ShareClaimResult result = shareLinkService.claim(CLAIMER_ID, RAW_TOKEN);
 
@@ -373,6 +487,18 @@ class ShareLinkServiceTest {
         assertEquals(read, authz.can(CLAIMER_ID, ORG_ID, RESOURCE_ID, AuthzConstants.ACTION_READ));
         assertEquals(edit, authz.can(CLAIMER_ID, ORG_ID, RESOURCE_ID, AuthzConstants.ACTION_EDIT));
         verify(orgs, never()).listActiveDepartmentIds(any(), any());
+    }
+
+    private ResourceRelation userRelation(String relation, String status) {
+        ResourceRelation row = new ResourceRelation();
+        row.setId(9006L);
+        row.setOrganizationId(ORG_ID);
+        row.setResourceId(RESOURCE_ID);
+        row.setSubjectType(AuthzConstants.SUBJECT_USER);
+        row.setSubjectId(CLAIMER_ID);
+        row.setRelation(relation);
+        row.setStatus(status);
+        return row;
     }
 
     private ShareLink publicLink() {

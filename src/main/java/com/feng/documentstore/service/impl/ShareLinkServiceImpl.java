@@ -32,6 +32,7 @@ import java.util.UUID;
 
 /**
  * L1 is read-only and does not write a relation. L2 writes a USER relation only — no org membership.
+ * claimed_count is an L2 claim count, and an L1 use count when max_claims is set.
  * Raw tokens are returned once; the row stores SHA-256 hex.
  */
 @Service
@@ -115,6 +116,7 @@ public class ShareLinkServiceImpl implements ShareLinkService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public PublicResourceView readPublic(String rawToken, String action) {
         ShareLink link = requireUsable(findByRawToken(rawToken));
         if (!AuthzConstants.LINK_PUBLIC_VIEW.equals(link.getLinkType())) {
@@ -125,6 +127,10 @@ public class ShareLinkServiceImpl implements ShareLinkService {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
         ResourceNode node = requireActiveResource(link);
+        // Null max_claims is unlimited and is not counted. A set cap counts successful reads.
+        if (link.getMaxClaims() != null) {
+            incrementClaims(link);
+        }
         PublicResourceView view = new PublicResourceView();
         view.setId(node.getId());
         view.setName(node.getName());
@@ -142,12 +148,17 @@ public class ShareLinkServiceImpl implements ShareLinkService {
         ShareLink link = requireUsable(findByRawToken(rawToken));
         String relation = claimRelation(link.getLinkType());
         ResourceNode node = requireActiveResource(link);
-        writeUserRelation(link, userId, relation);
-        incrementClaims(link);
-
+        ResourceRelation existing = findUserRelation(link.getResourceId(), userId);
         ShareClaimResult result = new ShareClaimResult();
         result.setOrganizationId(node.getOrganizationId());
         result.setResourceId(node.getId());
+        // VIEWER < EDITOR < OWNER. Equal or higher ACTIVE grants are already claimed.
+        if (isActiveAtLeast(existing, relation)) {
+            result.setRelation(existing.getRelation());
+            return result;
+        }
+        writeUserRelation(link, userId, relation, existing);
+        incrementClaims(link);
         result.setRelation(relation);
         return result;
     }
@@ -217,19 +228,54 @@ public class ShareLinkServiceImpl implements ShareLinkService {
         UpdateWrapper<ShareLink> uw = new UpdateWrapper<ShareLink>();
         uw.eq("id", link.getId())
                 .eq("status", AuthzConstants.STATUS_ACTIVE)
-                .eq("claimed_count", Integer.valueOf(current))
-                .set("claimed_count", Integer.valueOf(next));
+                .eq("claimed_count", Integer.valueOf(current));
+        if (link.getMaxClaims() != null) {
+            uw.lt("claimed_count", link.getMaxClaims());
+        }
+        uw.set("claimed_count", Integer.valueOf(next));
         int updated = shareLinkMapper.update(null, uw);
         if (updated != 1) {
             throw new BusinessException(ErrorCode.GONE);
         }
+        ShareLink fresh = shareLinkMapper.selectById(link.getId());
+        if (fresh == null || !AuthzConstants.STATUS_ACTIVE.equals(fresh.getStatus())) {
+            throw new BusinessException(ErrorCode.GONE);
+        }
+        int freshCount = fresh.getClaimedCount() == null ? 0 : fresh.getClaimedCount().intValue();
+        if (fresh.getMaxClaims() != null && freshCount > fresh.getMaxClaims().intValue()) {
+            throw new BusinessException(ErrorCode.GONE);
+        }
+        link.setClaimedCount(Integer.valueOf(freshCount));
+    }
+
+    /**
+     * ACTIVE and rank(existing) &gt;= rank(requested). Rank is VIEWER &lt; EDITOR &lt; OWNER.
+     */
+    private static boolean isActiveAtLeast(ResourceRelation existing, String requested) {
+        if (existing == null || !AuthzConstants.STATUS_ACTIVE.equals(existing.getStatus())) {
+            return false;
+        }
+        return relationRank(existing.getRelation()) >= relationRank(requested);
+    }
+
+    private static int relationRank(String relation) {
+        if (AuthzConstants.REL_OWNER.equals(relation)) {
+            return 3;
+        }
+        if (AuthzConstants.REL_EDITOR.equals(relation)) {
+            return 2;
+        }
+        if (AuthzConstants.REL_VIEWER.equals(relation)) {
+            return 1;
+        }
+        return 0;
     }
 
     /**
      * Direct USER relation only. Does not insert organization_member.
+     * Caller must skip this when an ACTIVE relation is already equal or higher.
      */
-    private void writeUserRelation(ShareLink link, Long userId, String relation) {
-        ResourceRelation existing = findUserRelation(link.getResourceId(), userId);
+    private void writeUserRelation(ShareLink link, Long userId, String relation, ResourceRelation existing) {
         Date now = new Date();
         if (existing == null) {
             ResourceRelation row = new ResourceRelation();

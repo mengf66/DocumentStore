@@ -39,6 +39,7 @@ public class ShareLink {
     @TableField(value = "max_claims")
     private Integer maxClaims;
 
+    /** L2 claim count. For PUBLIC_VIEW with max_claims set, this is the successful read count. */
     @TableField(value = "claimed_count")
     private Integer claimedCount;
 
