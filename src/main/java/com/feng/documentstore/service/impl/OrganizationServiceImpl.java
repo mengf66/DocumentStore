@@ -147,13 +147,14 @@ public class OrganizationServiceImpl implements OrganizationService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void addDepartmentMember(Long deptId, Long userId, Long operatorId) {
-        if (deptId == null || userId == null || operatorId == null) {
+    public void addDepartmentMember(Long orgId, Long deptId, Long userId, Long operatorId) {
+        if (orgId == null || deptId == null || userId == null || operatorId == null) {
             throw new BusinessException(ErrorCode.NULL_ERROR);
         }
         Department dept = requireActiveDepartment(deptId);
+        requireDepartmentBelongsToOrg(dept, orgId);
         boolean allowed = hasRole(operatorId, AuthzConstants.ROLE_CLUB_ADMIN,
-                AuthzConstants.SCOPE_ORGANIZATION, dept.getOrganizationId())
+                AuthzConstants.SCOPE_ORGANIZATION, orgId)
                 || hasRole(operatorId, AuthzConstants.ROLE_DEPARTMENT_LEADER,
                 AuthzConstants.SCOPE_DEPARTMENT, deptId);
         if (!allowed) {
@@ -164,15 +165,16 @@ public class OrganizationServiceImpl implements OrganizationService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void assignRole(Long userId, String roleCode, String scopeType, Long scopeId, Long operatorId) {
-        if (userId == null || StringUtils.isAnyBlank(roleCode, scopeType) || scopeId == null || operatorId == null) {
+    public void assignRole(Long orgId, Long userId, String roleCode, String scopeType, Long scopeId, Long operatorId) {
+        if (orgId == null || userId == null || StringUtils.isAnyBlank(roleCode, scopeType)
+                || scopeId == null || operatorId == null) {
             throw new BusinessException(ErrorCode.NULL_ERROR);
         }
         validateRoleScopeCombo(roleCode, scopeType);
+        requireScopeBelongsToOrg(orgId, scopeType, scopeId);
 
-        Long orgIdForAdminCheck = resolveOrgIdForScope(scopeType, scopeId);
         if (!hasRole(operatorId, AuthzConstants.ROLE_CLUB_ADMIN,
-                AuthzConstants.SCOPE_ORGANIZATION, orgIdForAdminCheck)) {
+                AuthzConstants.SCOPE_ORGANIZATION, orgId)) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
 
@@ -394,14 +396,28 @@ public class OrganizationServiceImpl implements OrganizationService {
         throw new BusinessException(ErrorCode.CONFLICT, "未知角色编码: " + roleCode);
     }
 
-    private Long resolveOrgIdForScope(String scopeType, Long scopeId) {
+    private void requireDepartmentBelongsToOrg(Department dept, Long orgId) {
+        if (!Objects.equals(dept.getOrganizationId(), orgId)) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "部门不存在或不属于该组织");
+        }
+    }
+
+    /**
+     * Path orgId must own the role scope: ORGANIZATION scopeId == orgId;
+     * DEPARTMENT scopeId must be an active department of orgId.
+     */
+    private void requireScopeBelongsToOrg(Long orgId, String scopeType, Long scopeId) {
         if (AuthzConstants.SCOPE_ORGANIZATION.equals(scopeType)) {
-            requireOrgExists(scopeId);
-            return scopeId;
+            if (!Objects.equals(scopeId, orgId)) {
+                throw new BusinessException(ErrorCode.NOT_FOUND, "角色作用域组织与路径组织不一致");
+            }
+            requireOrgExists(orgId);
+            return;
         }
         if (AuthzConstants.SCOPE_DEPARTMENT.equals(scopeType)) {
             Department dept = requireActiveDepartment(scopeId);
-            return dept.getOrganizationId();
+            requireDepartmentBelongsToOrg(dept, orgId);
+            return;
         }
         throw new BusinessException(ErrorCode.CONFLICT, "未知作用域类型: " + scopeType);
     }

@@ -81,7 +81,7 @@ public class OrganizationController {
                                        HttpServletRequest request) {
         Long operatorId = RequestAuth.userId(request);
         Long userId = body == null ? null : body.getUserId();
-        organizationService.addDepartmentMember(deptId, userId, operatorId);
+        organizationService.addDepartmentMember(orgId, deptId, userId, operatorId);
         return R.ok(null);
     }
 
@@ -94,7 +94,7 @@ public class OrganizationController {
         String roleCode = body == null ? null : body.getRoleCode();
         String scopeType = body == null ? null : body.getScopeType();
         Long scopeId = body == null ? null : body.getScopeId();
-        organizationService.assignRole(userId, roleCode, scopeType, scopeId, operatorId);
+        organizationService.assignRole(orgId, userId, roleCode, scopeType, scopeId, operatorId);
         return R.ok(null);
     }
 }

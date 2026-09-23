@@ -17,9 +17,9 @@ public interface OrganizationService {
 
     Long createDepartment(Long orgId, String name, Long parentId, Long operatorId);
 
-    void addDepartmentMember(Long deptId, Long userId, Long operatorId);
+    void addDepartmentMember(Long orgId, Long deptId, Long userId, Long operatorId);
 
-    void assignRole(Long userId, String roleCode, String scopeType, Long scopeId, Long operatorId);
+    void assignRole(Long orgId, Long userId, String roleCode, String scopeType, Long scopeId, Long operatorId);
 
     List<Organization> listMyOrganizations(Long userId);
 

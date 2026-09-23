@@ -106,6 +106,7 @@ class OrganizationServiceImplTest {
     void assignRole_rejectsClubAdminOnDepartmentScope() {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> organizationService.assignRole(
+                        ORG_ID,
                         USER_ID,
                         AuthzConstants.ROLE_CLUB_ADMIN,
                         AuthzConstants.SCOPE_DEPARTMENT,
@@ -113,6 +114,62 @@ class OrganizationServiceImplTest {
                         ADMIN_ID));
         assertEquals(ErrorCode.CONFLICT, ex.getErrorCode());
         verify(roleAssignmentMapper, never()).insert(any());
+    }
+
+    @Test
+    void addDepartmentMember_deptNotInPathOrg_throwsNotFound() {
+        Long otherOrgId = 99L;
+        Department dept = new Department();
+        dept.setId(DEPT_A);
+        dept.setOrganizationId(ORG_ID);
+        dept.setStatus(AuthzConstants.STATUS_ACTIVE);
+        when(departmentMapper.selectById(DEPT_A)).thenReturn(dept);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> organizationService.addDepartmentMember(otherOrgId, DEPT_A, USER_ID, ADMIN_ID));
+        assertEquals(ErrorCode.NOT_FOUND, ex.getErrorCode());
+        verify(departmentMemberMapper, never()).insert(any());
+        verify(roleAssignmentMapper, never()).selectCount(any(Wrapper.class));
+    }
+
+    @Test
+    void assignRole_organizationScopeMismatch_throwsNotFound() {
+        Long pathOrgId = ORG_ID;
+        Long bodyScopeOrgId = 99L;
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> organizationService.assignRole(
+                        pathOrgId,
+                        USER_ID,
+                        AuthzConstants.ROLE_CLUB_ADMIN,
+                        AuthzConstants.SCOPE_ORGANIZATION,
+                        bodyScopeOrgId,
+                        ADMIN_ID));
+        assertEquals(ErrorCode.NOT_FOUND, ex.getErrorCode());
+        verify(roleAssignmentMapper, never()).insert(any());
+        verify(roleAssignmentMapper, never()).selectCount(any(Wrapper.class));
+    }
+
+    @Test
+    void assignRole_departmentScopeNotInPathOrg_throwsNotFound() {
+        Department dept = new Department();
+        dept.setId(DEPT_A);
+        dept.setOrganizationId(ORG_ID);
+        dept.setStatus(AuthzConstants.STATUS_ACTIVE);
+        when(departmentMapper.selectById(DEPT_A)).thenReturn(dept);
+
+        Long wrongPathOrg = 99L;
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> organizationService.assignRole(
+                        wrongPathOrg,
+                        USER_ID,
+                        AuthzConstants.ROLE_DEPARTMENT_LEADER,
+                        AuthzConstants.SCOPE_DEPARTMENT,
+                        DEPT_A,
+                        ADMIN_ID));
+        assertEquals(ErrorCode.NOT_FOUND, ex.getErrorCode());
+        verify(roleAssignmentMapper, never()).insert(any());
+        verify(roleAssignmentMapper, never()).selectCount(any(Wrapper.class));
     }
 
     @Test
