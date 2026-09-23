@@ -24,7 +24,7 @@ public class XssUtil {
                 // 过滤<iframe>标签
                 .replaceAll("<iframe[^>]*?>[\\s\\S]*?<\\/iframe>", "")
                 // 过滤事件属性
-                .replaceAll("on\\w+\\s*=\\s*['\"].*?['\\"]", "")
+                .replaceAll("on\\w+\\s*=\\s*['\"].*?['\"]", "")
                 // 过滤javascript:协议
                 .replaceAll("javascript:.*?(?=['\"\\s])", "")
                 // 转义HTML特殊字符

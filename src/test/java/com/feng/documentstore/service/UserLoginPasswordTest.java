@@ -1,0 +1,52 @@
+package com.feng.documentstore.service;
+
+import com.feng.documentstore.model.domain.User;
+import com.feng.documentstore.service.impl.UserServiceImpl;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class UserLoginPasswordTest {
+
+    private UserServiceImpl userService;
+    private PasswordEncoder passwordEncoder;
+
+    @BeforeEach
+    void setUp() {
+        userService = new UserServiceImpl();
+        passwordEncoder = new BCryptPasswordEncoder();
+        ReflectionTestUtils.setField(userService, "passwordEncoder", passwordEncoder);
+    }
+
+    @Test
+    void matchesBcryptHash() {
+        User user = new User();
+        user.setPassword(passwordEncoder.encode("secret"));
+        assertTrue(userService.matchesPassword(user, "secret"));
+        assertFalse(userService.matchesPassword(user, "wrong"));
+    }
+
+    @Test
+    void upgradesPlaintextToBcryptOnMatch() {
+        User user = new User();
+        user.setPassword("plain-password");
+        assertTrue(userService.matchesPassword(user, "plain-password"));
+        assertTrue(user.getPassword().startsWith("$2"));
+        assertTrue(passwordEncoder.matches("plain-password", user.getPassword()));
+        assertFalse(userService.matchesPassword(user, "plain-passwordx"));
+    }
+
+    @Test
+    void plaintextMismatchDoesNotUpgrade() {
+        User user = new User();
+        user.setPassword("stored-plain");
+        assertFalse(userService.matchesPassword(user, "other"));
+        assertEquals("stored-plain", user.getPassword());
+    }
+}

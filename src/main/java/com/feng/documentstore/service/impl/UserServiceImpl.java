@@ -6,28 +6,32 @@ import com.baomidou.mybatisplus.extension.api.R;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.feng.documentstore.common.ErrorCode;
 import com.feng.documentstore.common.LoginConstants;
+import com.feng.documentstore.enums.AccountStatus;
+import com.feng.documentstore.mapper.UserMapper;
 import com.feng.documentstore.model.domain.User;
 import com.feng.documentstore.model.response.SafetyUser;
 import com.feng.documentstore.service.UserService;
-import com.feng.documentstore.mapper.UserMapper;
 import com.feng.documentstore.utils.JwtUtil;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
+import java.util.Date;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 
 /**
-* @author Lenovo
-* @description 针对表【user】的数据库操作Service实现
-* @createDate 2026-01-29 21:46:34
-*/
+ * @author Lenovo
+ * @description 针对表【user】的数据库操作Service实现
+ * @createDate 2026-01-29 21:46:34
+ */
 @Service
 public class UserServiceImpl extends ServiceImpl<UserMapper, User>
-    implements UserService{
+        implements UserService {
 
     /**
      * 盐值，混淆密码
@@ -48,7 +52,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
     private JwtUtil jwtUtil;
 
     @Autowired
-    private org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
+    private PasswordEncoder passwordEncoder;
 
     @Override
     public R<SafetyUser> login(String studentNumber, String password, String securityCode) {
@@ -56,7 +60,6 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
             return R.failed(ErrorCode.NULL_ERROR);
         }
 
-        //重试次数检验
         String retryRedisKey = LoginConstants.LOGIN_RETRY_TIMES + studentNumber;
         int times = 0;
         if (stringRedisTemplate.hasKey(retryRedisKey)) {
@@ -66,7 +69,6 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
             return R.failed(ErrorCode.USER_LOCKED_FOR_RETRY);
         }
 
-        //验证码校验
         String securityCodeRedisKey = LoginConstants.SECURITY_CODE + studentNumber;
         if (!stringRedisTemplate.hasKey(securityCodeRedisKey)) {
             return R.failed(ErrorCode.USER_SECURITY_CODE_ERROR);
@@ -75,7 +77,6 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
             return R.failed(ErrorCode.USER_SECURITY_CODE_ERROR);
         }
 
-//        存在校验
         LambdaQueryWrapper<User> queryWrapper = new LambdaQueryWrapper<User>();
         queryWrapper.eq(User::getStudentNumber, studentNumber);
         User user = userMapper.selectOne(queryWrapper);
@@ -84,44 +85,60 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
             return R.failed(ErrorCode.USER_UNEXIST);
         }
 
-        if (!user.getPassword().equals(password)) {
+        if (!AccountStatus.ACTIVE.name().equals(user.getStatus())) {
+            return R.failed(ErrorCode.FORBIDDEN);
+        }
+
+        if (!matchesPassword(user, password)) {
             updateRetryTimes(studentNumber, times);
             return R.failed(ErrorCode.USER_PASSWORD_ERROR);
         }
 
-        // 登录成功，清除重试次数
         stringRedisTemplate.delete(retryRedisKey);
 
-        // 更新用户的登录信息
         user.setLastLoginTime(user.getLatestLoginTime());
         user.setLastLoginIp(user.getLatestLoginIp());
         user.setLatestLoginTime(new Date());
-        // 这里应该从请求中获取真实IP，暂时使用固定值
         user.setLatestLoginIp("127.0.0.1");
         userMapper.updateById(user);
 
-        // 生成JWT token
-        String token = jwtUtil.generateToken(studentNumber);
+        int tokenVersion = user.getTokenVersion() == null ? 0 : user.getTokenVersion();
+        String token = jwtUtil.generateToken(user.getId(), tokenVersion);
 
-        // 构建返回的用户信息
         SafetyUser safetyUser = BeanUtil.copyProperties(user, SafetyUser.class);
-        // 设置token到返回对象中
         safetyUser.setToken(token);
 
-        // 记录登录成功日志
         System.out.println("[Login Success] User: " + studentNumber + " logged in at " + new Date());
 
         return R.ok(safetyUser);
     }
 
+    /**
+     * BCrypt match; one-time plaintext upgrade when stored password is still plain.
+     * On plaintext success, sets user.password to BCrypt hash (caller persists).
+     */
+    public boolean matchesPassword(User user, String rawPassword) {
+        String stored = user.getPassword();
+        if (stored == null || rawPassword == null) {
+            return false;
+        }
+        try {
+            if (passwordEncoder.matches(rawPassword, stored)) {
+                return true;
+            }
+        } catch (IllegalArgumentException ignored) {
+            // stored value is not a valid BCrypt hash; fall through to plaintext upgrade
+        }
+        if (stored.equals(rawPassword)) {
+            user.setPassword(passwordEncoder.encode(rawPassword));
+            return true;
+        }
+        return false;
+    }
+
     public void updateRetryTimes(String studentNumber, int times) {
         times++;
         String retryRedisKey = LoginConstants.LOGIN_RETRY_TIMES + studentNumber;
-        // 设置重试次数，过期时间1小时
-        stringRedisTemplate.opsForValue().set(retryRedisKey, String.valueOf(times), 3600, java.util.concurrent.TimeUnit.SECONDS);
+        stringRedisTemplate.opsForValue().set(retryRedisKey, String.valueOf(times), 3600, TimeUnit.SECONDS);
     }
 }
-
-
-
-

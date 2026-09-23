@@ -1,5 +1,8 @@
 package com.feng.documentstore.interceptor;
 
+import com.feng.documentstore.enums.AccountStatus;
+import com.feng.documentstore.mapper.UserMapper;
+import com.feng.documentstore.model.domain.User;
 import com.feng.documentstore.utils.JwtUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -15,23 +18,29 @@ public class JwtInterceptor implements HandlerInterceptor {
     @Autowired
     private JwtUtil jwtUtil;
 
+    @Autowired
+    private UserMapper userMapper;
+
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
-        // 从请求头获取token
         String token = request.getHeader("Authorization");
         if (token != null && token.startsWith("Bearer ")) {
-            token = token.substring(7); // 去除Bearer前缀
-            
-            // 验证token
+            token = token.substring(7);
+
             if (jwtUtil.validateToken(token)) {
-                // token验证通过，将用户ID存入请求属性
-                String studentNumber = jwtUtil.getUserIdFromToken(token);
-                request.setAttribute("studentNumber", studentNumber);
-                return true;
+                Long userId = jwtUtil.getUserId(token);
+                int tv = jwtUtil.getTokenVersion(token);
+                User user = userMapper.selectById(userId);
+                if (user != null
+                        && AccountStatus.ACTIVE.name().equals(user.getStatus())
+                        && user.getTokenVersion() != null
+                        && user.getTokenVersion() == tv) {
+                    request.setAttribute("userId", userId);
+                    return true;
+                }
             }
         }
-        
-        // token验证失败，返回401错误
+
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
         response.setContentType("application/json");
         response.getWriter().write("{\"code\": 401, \"message\": \"Unauthorized: Invalid or expired token\"}");
@@ -40,11 +49,9 @@ public class JwtInterceptor implements HandlerInterceptor {
 
     @Override
     public void postHandle(HttpServletRequest request, HttpServletResponse response, Object handler, ModelAndView modelAndView) throws Exception {
-        // 可以添加请求处理后的逻辑
     }
 
     @Override
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) throws Exception {
-        // 可以添加请求完成后的逻辑
     }
 }
