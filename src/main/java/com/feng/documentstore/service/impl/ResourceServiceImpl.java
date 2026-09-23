@@ -317,12 +317,14 @@ public class ResourceServiceImpl implements ResourceService {
             return;
         }
         // uk_rel is (resource_id, subject_type, subject_id): update in place, including REVOKED → ACTIVE.
+        // Clear expires_at so a prior expiry cannot linger after a fresh share.
         UpdateWrapper<ResourceRelation> uw = new UpdateWrapper<ResourceRelation>();
         uw.eq("id", existing.getId())
                 .set("relation", rel)
                 .set("status", AuthzConstants.STATUS_ACTIVE)
                 .set("granted_by", actorUserId)
                 .set("grant_source", AuthzConstants.GRANT_SOURCE_DIRECT)
+                .set("expires_at", null)
                 .set("revoked_at", null);
         resourceRelationMapper.update(null, uw);
     }

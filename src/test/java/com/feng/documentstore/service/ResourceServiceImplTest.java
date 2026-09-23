@@ -327,6 +327,7 @@ class ResourceServiceImplTest {
 
         resourceService.share(ORG_ID, USER_ID, NODE_ID, TARGET_USER_ID, AuthzConstants.REL_VIEWER);
 
+        verify(authorizationService).check(USER_ID, ORG_ID, NODE_ID, AuthzConstants.ACTION_SHARE);
         ArgumentCaptor<ResourceRelation> relCaptor = ArgumentCaptor.forClass(ResourceRelation.class);
         verify(resourceRelationMapper).insert(relCaptor.capture());
         ResourceRelation rel = relCaptor.getValue();
@@ -351,14 +352,19 @@ class ResourceServiceImplTest {
         ResourceRelation existing = userRelation(RELATION_ID, TARGET_USER_ID, AuthzConstants.REL_EDITOR,
                 AuthzConstants.STATUS_REVOKED);
         existing.setRevokedAt(new Date());
+        existing.setExpiresAt(new Date());
         when(resourceRelationMapper.selectList(any(Wrapper.class))).thenReturn(Collections.singletonList(existing));
 
         resourceService.share(ORG_ID, USER_ID, NODE_ID, TARGET_USER_ID, AuthzConstants.REL_VIEWER);
 
+        verify(authorizationService).check(USER_ID, ORG_ID, NODE_ID, AuthzConstants.ACTION_SHARE);
         ArgumentCaptor<Wrapper> updateCaptor = ArgumentCaptor.forClass(Wrapper.class);
         verify(resourceRelationMapper).update(isNull(), updateCaptor.capture());
         @SuppressWarnings("rawtypes")
-        AbstractWrapper update = (AbstractWrapper) updateCaptor.getValue();
+        UpdateWrapper update = (UpdateWrapper) updateCaptor.getValue();
+        String sqlSet = update.getSqlSet();
+        assertTrue(sqlSet.contains("expires_at"));
+        assertTrue(sqlSet.contains("revoked_at"));
         Map<String, Object> params = update.getParamNameValuePairs();
         assertTrue(paramsContain(params, AuthzConstants.REL_VIEWER));
         assertTrue(paramsContain(params, AuthzConstants.STATUS_ACTIVE));
@@ -389,6 +395,7 @@ class ResourceServiceImplTest {
 
         resourceService.revokeShare(ORG_ID, USER_ID, NODE_ID, TARGET_USER_ID);
 
+        verify(authorizationService).check(USER_ID, ORG_ID, NODE_ID, AuthzConstants.ACTION_SHARE);
         ArgumentCaptor<Wrapper> updateCaptor = ArgumentCaptor.forClass(Wrapper.class);
         verify(resourceRelationMapper).update(isNull(), updateCaptor.capture());
         @SuppressWarnings("rawtypes")
@@ -409,6 +416,7 @@ class ResourceServiceImplTest {
 
         List<ResourceRelation> rows = resourceService.listAcl(ORG_ID, USER_ID, NODE_ID);
 
+        verify(authorizationService).check(USER_ID, ORG_ID, NODE_ID, AuthzConstants.ACTION_SHARE);
         assertEquals(1, rows.size());
         assertEquals(TARGET_USER_ID, rows.get(0).getSubjectId());
         ArgumentCaptor<Wrapper> queryCaptor = ArgumentCaptor.forClass(Wrapper.class);
