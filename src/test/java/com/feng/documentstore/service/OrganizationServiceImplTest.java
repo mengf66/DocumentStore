@@ -9,6 +9,7 @@ import com.feng.documentstore.mapper.DepartmentMemberMapper;
 import com.feng.documentstore.mapper.OrganizationMapper;
 import com.feng.documentstore.mapper.OrganizationMemberMapper;
 import com.feng.documentstore.mapper.RoleAssignmentMapper;
+import com.feng.documentstore.model.domain.Department;
 import com.feng.documentstore.model.domain.Organization;
 import com.feng.documentstore.model.domain.OrganizationMember;
 import com.feng.documentstore.service.impl.OrganizationServiceImpl;
@@ -21,11 +22,15 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.util.Arrays;
+import java.util.Collections;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -50,10 +55,11 @@ class OrganizationServiceImplTest {
     private static final Long ADMIN_ID = 1L;
     private static final Long USER_ID = 2L;
     private static final Long NON_ADMIN_ID = 3L;
+    private static final Long DEPT_A = 100L;
+    private static final Long DEPT_B = 101L;
 
     @BeforeEach
     void setUp() {
-        // ensure mocks wired if InjectMocks misses field names
         ReflectionTestUtils.setField(organizationService, "organizationMapper", organizationMapper);
         ReflectionTestUtils.setField(organizationService, "organizationMemberMapper", organizationMemberMapper);
         ReflectionTestUtils.setField(organizationService, "departmentMapper", departmentMapper);
@@ -61,11 +67,16 @@ class OrganizationServiceImplTest {
         ReflectionTestUtils.setField(organizationService, "roleAssignmentMapper", roleAssignmentMapper);
     }
 
-    @Test
-    void addMember_nonAdmin_throwsForbidden() {
+    private Organization activeOrg() {
         Organization org = new Organization();
         org.setId(ORG_ID);
-        when(organizationMapper.selectById(ORG_ID)).thenReturn(org);
+        org.setStatus(AuthzConstants.STATUS_ACTIVE);
+        return org;
+    }
+
+    @Test
+    void addMember_nonAdmin_throwsForbidden() {
+        when(organizationMapper.selectById(ORG_ID)).thenReturn(activeOrg());
         when(roleAssignmentMapper.selectCount(any(Wrapper.class))).thenReturn(0);
 
         BusinessException ex = assertThrows(BusinessException.class,
@@ -76,9 +87,7 @@ class OrganizationServiceImplTest {
 
     @Test
     void addMember_admin_succeeds() {
-        Organization org = new Organization();
-        org.setId(ORG_ID);
-        when(organizationMapper.selectById(ORG_ID)).thenReturn(org);
+        when(organizationMapper.selectById(ORG_ID)).thenReturn(activeOrg());
         when(roleAssignmentMapper.selectCount(any(Wrapper.class))).thenReturn(1);
         when(organizationMemberMapper.selectOne(any(Wrapper.class))).thenReturn(null);
         when(organizationMemberMapper.insert(any(OrganizationMember.class))).thenReturn(1);
@@ -104,5 +113,46 @@ class OrganizationServiceImplTest {
                         ADMIN_ID));
         assertEquals(ErrorCode.CONFLICT, ex.getErrorCode());
         verify(roleAssignmentMapper, never()).insert(any());
+    }
+
+    @Test
+    void removeMember_deletesOrgScopedRoles() {
+        when(organizationMapper.selectById(ORG_ID)).thenReturn(activeOrg());
+        when(roleAssignmentMapper.selectCount(any(Wrapper.class))).thenReturn(1);
+
+        OrganizationMember member = new OrganizationMember();
+        member.setId(50L);
+        member.setOrganizationId(ORG_ID);
+        member.setUserId(USER_ID);
+        member.setStatus(AuthzConstants.STATUS_ACTIVE);
+        when(organizationMemberMapper.selectOne(any(Wrapper.class))).thenReturn(member);
+        when(organizationMemberMapper.update(any(), any(Wrapper.class))).thenReturn(1);
+
+        Department d1 = new Department();
+        d1.setId(DEPT_A);
+        Department d2 = new Department();
+        d2.setId(DEPT_B);
+        when(departmentMapper.selectList(any(Wrapper.class))).thenReturn(Arrays.asList(d1, d2));
+        when(roleAssignmentMapper.delete(any(Wrapper.class))).thenReturn(1);
+
+        organizationService.removeMember(ORG_ID, USER_ID, ADMIN_ID);
+
+        // CLUB_ADMIN on org + DEPARTMENT_LEADER on org depts
+        verify(roleAssignmentMapper, times(2)).delete(any(Wrapper.class));
+        verify(organizationMemberMapper).update(any(), any(Wrapper.class));
+    }
+
+    @Test
+    void addMember_nonActiveOrg_throwsNotFound() {
+        Organization org = new Organization();
+        org.setId(ORG_ID);
+        org.setStatus(AuthzConstants.STATUS_DISABLED);
+        when(organizationMapper.selectById(ORG_ID)).thenReturn(org);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> organizationService.addMember(ORG_ID, USER_ID, ADMIN_ID));
+        assertEquals(ErrorCode.NOT_FOUND, ex.getErrorCode());
+        verify(organizationMemberMapper, never()).insert(any(OrganizationMember.class));
+        verify(roleAssignmentMapper, never()).selectCount(any(Wrapper.class));
     }
 }

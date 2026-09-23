@@ -106,6 +106,8 @@ public class OrganizationServiceImpl implements OrganizationService {
         if (existing == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
+        // Drop org-scoped roles so hasRole cannot remain true after leave
+        revokeOrgScopedRoles(userId, orgId);
         if (AuthzConstants.STATUS_LEFT.equals(existing.getStatus())) {
             return;
         }
@@ -126,8 +128,8 @@ public class OrganizationServiceImpl implements OrganizationService {
             throw new BusinessException(ErrorCode.NULL_ERROR);
         }
         if (parentId != null) {
-            Department parent = departmentMapper.selectById(parentId);
-            if (parent == null || !Objects.equals(parent.getOrganizationId(), orgId)) {
+            Department parent = requireActiveDepartment(parentId);
+            if (!Objects.equals(parent.getOrganizationId(), orgId)) {
                 throw new BusinessException(ErrorCode.NOT_FOUND, "父部门不存在或不属于该组织");
             }
         }
@@ -149,10 +151,7 @@ public class OrganizationServiceImpl implements OrganizationService {
         if (deptId == null || userId == null || operatorId == null) {
             throw new BusinessException(ErrorCode.NULL_ERROR);
         }
-        Department dept = departmentMapper.selectById(deptId);
-        if (dept == null) {
-            throw new BusinessException(ErrorCode.NOT_FOUND);
-        }
+        Department dept = requireActiveDepartment(deptId);
         boolean allowed = hasRole(operatorId, AuthzConstants.ROLE_CLUB_ADMIN,
                 AuthzConstants.SCOPE_ORGANIZATION, dept.getOrganizationId())
                 || hasRole(operatorId, AuthzConstants.ROLE_DEPARTMENT_LEADER,
@@ -272,9 +271,53 @@ public class OrganizationServiceImpl implements OrganizationService {
             throw new BusinessException(ErrorCode.NULL_ERROR);
         }
         Organization org = organizationMapper.selectById(orgId);
-        if (org == null) {
+        if (org == null || !AuthzConstants.STATUS_ACTIVE.equals(org.getStatus())) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
+    }
+
+    private Department requireActiveDepartment(Long deptId) {
+        if (deptId == null) {
+            throw new BusinessException(ErrorCode.NULL_ERROR);
+        }
+        Department dept = departmentMapper.selectById(deptId);
+        if (dept == null || !AuthzConstants.STATUS_ACTIVE.equals(dept.getStatus())) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        return dept;
+    }
+
+    /**
+     * Delete role_assignment rows for user within this organization:
+     * CLUB_ADMIN on the org, and DEPARTMENT_LEADER on any department of the org.
+     */
+    private void revokeOrgScopedRoles(Long userId, Long orgId) {
+        roleAssignmentMapper.delete(
+                new LambdaQueryWrapper<RoleAssignment>()
+                        .eq(RoleAssignment::getUserId, userId)
+                        .eq(RoleAssignment::getRoleCode, AuthzConstants.ROLE_CLUB_ADMIN)
+                        .eq(RoleAssignment::getScopeType, AuthzConstants.SCOPE_ORGANIZATION)
+                        .eq(RoleAssignment::getScopeId, orgId));
+
+        List<Department> depts = departmentMapper.selectList(
+                new LambdaQueryWrapper<Department>()
+                        .eq(Department::getOrganizationId, orgId));
+        if (depts == null || depts.isEmpty()) {
+            return;
+        }
+        List<Long> deptIds = depts.stream()
+                .map(Department::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
+        if (deptIds.isEmpty()) {
+            return;
+        }
+        roleAssignmentMapper.delete(
+                new LambdaQueryWrapper<RoleAssignment>()
+                        .eq(RoleAssignment::getUserId, userId)
+                        .eq(RoleAssignment::getRoleCode, AuthzConstants.ROLE_DEPARTMENT_LEADER)
+                        .eq(RoleAssignment::getScopeType, AuthzConstants.SCOPE_DEPARTMENT)
+                        .in(RoleAssignment::getScopeId, deptIds));
     }
 
     private void requireClubAdmin(Long operatorId, Long orgId) {
@@ -357,10 +400,7 @@ public class OrganizationServiceImpl implements OrganizationService {
             return scopeId;
         }
         if (AuthzConstants.SCOPE_DEPARTMENT.equals(scopeType)) {
-            Department dept = departmentMapper.selectById(scopeId);
-            if (dept == null) {
-                throw new BusinessException(ErrorCode.NOT_FOUND);
-            }
+            Department dept = requireActiveDepartment(scopeId);
             return dept.getOrganizationId();
         }
         throw new BusinessException(ErrorCode.CONFLICT, "未知作用域类型: " + scopeType);
