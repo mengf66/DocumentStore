@@ -106,8 +106,10 @@ class ResourceServiceImplTest {
         assertTrue(update.getSqlSet().contains("status"));
         assertTrue(update.getSqlSet().contains("deleted_at"));
         assertTrue(update.getSqlSegment().contains("id"));
+        assertTrue(update.getSqlSegment().contains("status"));
         Map<String, Object> params = update.getParamNameValuePairs();
         assertTrue(paramsContain(params, AuthzConstants.STATUS_TRASHED));
+        assertTrue(paramsContain(params, AuthzConstants.STATUS_ACTIVE));
         assertTrue(paramsContain(params, NODE_ID));
         assertTrue(paramsContain(params, CHILD_ID));
         assertTrue(paramsContain(params, GRAND_ID));
@@ -130,6 +132,78 @@ class ResourceServiceImplTest {
         verify(resourceNodeMapper, never()).update(isNull(), any(Wrapper.class));
         verify(resourceNodeMapper, never()).updateById(any(ResourceNode.class));
         verify(resourceClosureMapper, never()).delete(any(Wrapper.class));
+    }
+
+    @Test
+    void restore_leavesIndependentlyTrashedChild() {
+        Date cascadeAt = new Date(1_700_000_000_000L);
+        Date earlier = new Date(1_600_000_000_000L);
+        ResourceNode folder = node(NODE_ID, PARENT_ID, AuthzConstants.RESOURCE_FOLDER, AuthzConstants.STATUS_TRASHED);
+        folder.setDeletedAt(cascadeAt);
+        ResourceNode cascadeChild = node(CHILD_ID, NODE_ID, AuthzConstants.RESOURCE_DOCUMENT, AuthzConstants.STATUS_TRASHED);
+        cascadeChild.setDeletedAt(new Date(cascadeAt.getTime()));
+        ResourceNode independent = node(GRAND_ID, NODE_ID, AuthzConstants.RESOURCE_DOCUMENT, AuthzConstants.STATUS_TRASHED);
+        independent.setDeletedAt(earlier);
+        ResourceNode parent = node(PARENT_ID, null, AuthzConstants.RESOURCE_SPACE_ROOT, AuthzConstants.STATUS_ACTIVE);
+
+        when(resourceNodeMapper.selectById(NODE_ID)).thenReturn(folder);
+        when(resourceNodeMapper.selectById(PARENT_ID)).thenReturn(parent);
+        when(authorizationService.check(USER_ID, ORG_ID, NODE_ID, AuthzConstants.ACTION_RESTORE)).thenReturn(allow());
+        when(resourceClosureMapper.selectList(any(Wrapper.class))).thenReturn(Arrays.asList(
+                closure(NODE_ID, NODE_ID, 0),
+                closure(NODE_ID, CHILD_ID, 1),
+                closure(NODE_ID, GRAND_ID, 1)));
+        when(resourceNodeMapper.selectBatchIds(any())).thenReturn(Arrays.asList(folder, cascadeChild, independent));
+        when(spaceMapper.selectById(SPACE_ID)).thenReturn(space(AuthzConstants.SPACE_CLUB, 0L));
+
+        resourceService.restore(ORG_ID, USER_ID, NODE_ID);
+
+        assertEquals(AuthzConstants.STATUS_TRASHED, independent.getStatus());
+        assertEquals(earlier, independent.getDeletedAt());
+
+        @SuppressWarnings("rawtypes")
+        ArgumentCaptor<UpdateWrapper> updateCaptor = ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(resourceNodeMapper).update(isNull(), updateCaptor.capture());
+        UpdateWrapper<?> update = updateCaptor.getValue();
+        assertTrue(update.getSqlSegment().contains("id"));
+        Map<String, Object> params = update.getParamNameValuePairs();
+        assertTrue(paramsContain(params, NODE_ID));
+        assertTrue(paramsContain(params, CHILD_ID));
+        assertTrue(paramsContain(params, AuthzConstants.STATUS_ACTIVE));
+        assertTrue(!paramsContain(params, GRAND_ID));
+        assertTrue(!paramsContain(params, earlier));
+    }
+
+    @Test
+    void purge_activeNode_isConflict() {
+        ResourceNode live = node(NODE_ID, PARENT_ID, AuthzConstants.RESOURCE_DOCUMENT, AuthzConstants.STATUS_ACTIVE);
+        when(resourceNodeMapper.selectById(NODE_ID)).thenReturn(live);
+        when(authorizationService.check(USER_ID, ORG_ID, NODE_ID, AuthzConstants.ACTION_PURGE)).thenReturn(allow());
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> resourceService.purge(ORG_ID, USER_ID, NODE_ID));
+
+        assertEquals(ErrorCode.CONFLICT, ex.getErrorCode());
+        assertEquals(AuthzConstants.STATUS_ACTIVE, live.getStatus());
+        verify(resourceNodeMapper, never()).update(isNull(), any(Wrapper.class));
+        verify(resourceNodeMapper, never()).selectBatchIds(any());
+    }
+
+    @Test
+    void listChildren_omitsChildCallerCannotRead() {
+        ResourceNode parent = node(PARENT_ID, null, AuthzConstants.RESOURCE_FOLDER, AuthzConstants.STATUS_ACTIVE);
+        ResourceNode visible = node(CHILD_ID, PARENT_ID, AuthzConstants.RESOURCE_DOCUMENT, AuthzConstants.STATUS_ACTIVE);
+        ResourceNode hidden = node(GRAND_ID, PARENT_ID, AuthzConstants.RESOURCE_DOCUMENT, AuthzConstants.STATUS_ACTIVE);
+        when(resourceNodeMapper.selectById(PARENT_ID)).thenReturn(parent);
+        when(authorizationService.check(USER_ID, ORG_ID, PARENT_ID, AuthzConstants.ACTION_READ)).thenReturn(allow());
+        when(resourceNodeMapper.selectList(any(Wrapper.class))).thenReturn(Arrays.asList(visible, hidden));
+        when(authorizationService.can(USER_ID, ORG_ID, CHILD_ID, AuthzConstants.ACTION_READ)).thenReturn(true);
+        when(authorizationService.can(USER_ID, ORG_ID, GRAND_ID, AuthzConstants.ACTION_READ)).thenReturn(false);
+
+        List<ResourceNode> result = resourceService.listChildren(ORG_ID, USER_ID, PARENT_ID);
+
+        assertEquals(1, result.size());
+        assertEquals(CHILD_ID, result.get(0).getId());
     }
 
     @Test

@@ -1,6 +1,5 @@
 package com.feng.documentstore.service.impl;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.feng.documentstore.common.AuthzConstants;
@@ -134,14 +133,15 @@ public class ResourceServiceImpl implements ResourceService {
         ResourceNode parent = requireNodeInOrg(organizationId, parentId);
         rejectIfPurged(parent);
         requireAllowed(userId, organizationId, parentId, AuthzConstants.ACTION_READ);
+        // Column names: unit tests have no MyBatis lambda cache, and underscore mapping is off.
         List<ResourceNode> children = resourceNodeMapper.selectList(
-                new LambdaQueryWrapper<ResourceNode>()
-                        .eq(ResourceNode::getOrganizationId, organizationId)
-                        .eq(ResourceNode::getSpaceId, parent.getSpaceId())
-                        .eq(ResourceNode::getParentId, parentId)
-                        .eq(ResourceNode::getStatus, AuthzConstants.STATUS_ACTIVE)
-                        .orderByAsc(ResourceNode::getId));
-        return children == null ? Collections.<ResourceNode>emptyList() : children;
+                new QueryWrapper<ResourceNode>()
+                        .eq("organization_id", organizationId)
+                        .eq("space_id", parent.getSpaceId())
+                        .eq("parent_id", parentId)
+                        .eq("status", AuthzConstants.STATUS_ACTIVE)
+                        .orderByAsc("id"));
+        return readableChildren(organizationId, userId, children);
     }
 
     @Override
@@ -227,7 +227,7 @@ public class ResourceServiceImpl implements ResourceService {
             throw new BusinessException(ErrorCode.CONFLICT);
         }
         Date now = new Date();
-        markSubtree(organizationId, resourceId, AuthzConstants.STATUS_TRASHED, now, now);
+        trashActiveSubtree(organizationId, resourceId, now);
     }
 
     @Override
@@ -241,7 +241,7 @@ public class ResourceServiceImpl implements ResourceService {
             throw new BusinessException(ErrorCode.CONFLICT);
         }
         Date now = new Date();
-        activateTrashedSubtree(organizationId, resourceId, now);
+        activateTrashCohort(organizationId, node, now);
         Space space = requireSpace(node.getSpaceId(), organizationId);
         if (node.getId() != null && node.getId().equals(space.getRootResourceId())) {
             return;
@@ -272,38 +272,90 @@ public class ResourceServiceImpl implements ResourceService {
         ResourceNode node = requireNodeInOrg(organizationId, resourceId);
         rejectIfPurged(node);
         requireAllowed(userId, organizationId, resourceId, AuthzConstants.ACTION_PURGE);
+        if (!AuthzConstants.STATUS_TRASHED.equals(node.getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT);
+        }
         if (AuthzConstants.RESOURCE_SPACE_ROOT.equals(node.getType())) {
             throw new BusinessException(ErrorCode.CONFLICT);
         }
         Date now = new Date();
-        markSubtree(organizationId, resourceId, AuthzConstants.STATUS_PURGED, now, now);
+        purgeTrashCohort(organizationId, node, now);
     }
 
     /**
-     * Closure rows with ancestor_id = id, including self. PURGED rows are left unchanged.
+     * Only ACTIVE descendants. An already TRASHED child keeps its own deleted_at.
      */
-    private void markSubtree(Long organizationId, Long resourceId, String status, Date deletedAt, Date now) {
+    private void trashActiveSubtree(Long organizationId, Long resourceId, Date now) {
         List<Long> ids = descendantIds(resourceId);
         UpdateWrapper<ResourceNode> uw = new UpdateWrapper<ResourceNode>();
         uw.in("id", ids)
                 .eq("organization_id", organizationId)
-                .ne("status", AuthzConstants.STATUS_PURGED)
-                .set("status", status)
-                .set("deleted_at", deletedAt)
+                .eq("status", AuthzConstants.STATUS_ACTIVE)
+                .set("status", AuthzConstants.STATUS_TRASHED)
+                .set("deleted_at", now)
                 .set("updated_at", now);
         resourceNodeMapper.update(null, uw);
     }
 
-    private void activateTrashedSubtree(Long organizationId, Long resourceId, Date now) {
-        List<Long> ids = descendantIds(resourceId);
+    /**
+     * Same deleted_at as this trash operation. Independently trashed descendants stay TRASHED.
+     */
+    private void activateTrashCohort(Long organizationId, ResourceNode node, Date now) {
+        List<Long> restoreIds = cohortIds(organizationId, node, AuthzConstants.STATUS_TRASHED);
         UpdateWrapper<ResourceNode> uw = new UpdateWrapper<ResourceNode>();
-        uw.in("id", ids)
+        uw.in("id", restoreIds)
                 .eq("organization_id", organizationId)
                 .eq("status", AuthzConstants.STATUS_TRASHED)
                 .set("status", AuthzConstants.STATUS_ACTIVE)
                 .set("deleted_at", null)
                 .set("updated_at", now);
         resourceNodeMapper.update(null, uw);
+    }
+
+    /**
+     * PURGE is recycle-bin only. ACTIVE descendants and other trash cohorts are left alone.
+     */
+    private void purgeTrashCohort(Long organizationId, ResourceNode node, Date now) {
+        List<Long> purgeIds = cohortIds(organizationId, node, AuthzConstants.STATUS_TRASHED);
+        UpdateWrapper<ResourceNode> uw = new UpdateWrapper<ResourceNode>();
+        uw.in("id", purgeIds)
+                .eq("organization_id", organizationId)
+                .eq("status", AuthzConstants.STATUS_TRASHED)
+                .set("status", AuthzConstants.STATUS_PURGED)
+                .set("updated_at", now);
+        resourceNodeMapper.update(null, uw);
+    }
+
+    /**
+     * Node itself, plus descendants in the same status with the same deleted_at.
+     * Null deleted_at matches only the node so a missing timestamp cannot sweep other rows.
+     */
+    private List<Long> cohortIds(Long organizationId, ResourceNode node, String status) {
+        List<Long> ids = new ArrayList<Long>();
+        ids.add(node.getId());
+        if (node.getDeletedAt() == null) {
+            return ids;
+        }
+        List<ResourceNode> loaded = resourceNodeMapper.selectBatchIds(descendantIds(node.getId()));
+        if (loaded == null) {
+            return ids;
+        }
+        for (ResourceNode candidate : loaded) {
+            if (candidate == null || candidate.getId() == null || candidate.getId().equals(node.getId())) {
+                continue;
+            }
+            if (!organizationId.equals(candidate.getOrganizationId())) {
+                continue;
+            }
+            if (!status.equals(candidate.getStatus())) {
+                continue;
+            }
+            if (!node.getDeletedAt().equals(candidate.getDeletedAt())) {
+                continue;
+            }
+            ids.add(candidate.getId());
+        }
+        return ids;
     }
 
     private boolean needsReparent(ResourceNode node, Long organizationId) {
@@ -508,6 +560,22 @@ public class ResourceServiceImpl implements ResourceService {
         if (node != null && AuthzConstants.STATUS_PURGED.equals(node.getStatus())) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
+    }
+
+    private List<ResourceNode> readableChildren(Long organizationId, Long userId, List<ResourceNode> children) {
+        if (children == null || children.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<ResourceNode> visible = new ArrayList<ResourceNode>();
+        for (ResourceNode child : children) {
+            if (child == null || child.getId() == null) {
+                continue;
+            }
+            if (authorizationService.can(userId, organizationId, child.getId(), AuthzConstants.ACTION_READ)) {
+                visible.add(child);
+            }
+        }
+        return visible;
     }
 
     private static boolean supportsChildren(ResourceNode node) {
