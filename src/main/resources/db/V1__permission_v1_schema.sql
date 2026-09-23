@@ -124,6 +124,7 @@ CREATE TABLE IF NOT EXISTS `resource_node` (
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `deleted_at` DATETIME NULL,
+  `trash_cohort` VARCHAR(64) NULL,
   KEY `idx_space_parent` (`space_id`, `parent_id`),
   KEY `idx_org` (`organization_id`)
 );

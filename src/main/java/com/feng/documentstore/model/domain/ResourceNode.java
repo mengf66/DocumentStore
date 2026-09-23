@@ -52,4 +52,7 @@ public class ResourceNode {
 
     @TableField(value = "deleted_at")
     private Date deletedAt;
+
+    @TableField(value = "trash_cohort")
+    private String trashCohort;
 }

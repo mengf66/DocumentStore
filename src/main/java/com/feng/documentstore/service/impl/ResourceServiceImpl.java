@@ -31,10 +31,12 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * 资源树 CRUD、closure 维护、回收站级联。
- * ResourceClosure 无 @TableId，闭包查询用列名。update-strategy=not_null，清空 deleted_at 走 UpdateWrapper.set。
+ * ResourceClosure 无 @TableId，闭包查询用列名。update-strategy=not_null，清空 deleted_at / trash_cohort 走 UpdateWrapper.set。
+ * 回收站批次用 trash_cohort（UUID），不用 deleted_at：DATETIME 只有秒精度。
  */
 @Service
 public class ResourceServiceImpl implements ResourceService {
@@ -283,9 +285,10 @@ public class ResourceServiceImpl implements ResourceService {
     }
 
     /**
-     * Only ACTIVE descendants. An already TRASHED child keeps its own deleted_at.
+     * One UUID for this trash. Only ACTIVE descendants are updated, so an already TRASHED child keeps its cohort.
      */
     private void trashActiveSubtree(Long organizationId, Long resourceId, Date now) {
+        String cohort = UUID.randomUUID().toString();
         List<Long> ids = descendantIds(resourceId);
         UpdateWrapper<ResourceNode> uw = new UpdateWrapper<ResourceNode>();
         uw.in("id", ids)
@@ -293,12 +296,13 @@ public class ResourceServiceImpl implements ResourceService {
                 .eq("status", AuthzConstants.STATUS_ACTIVE)
                 .set("status", AuthzConstants.STATUS_TRASHED)
                 .set("deleted_at", now)
+                .set("trash_cohort", cohort)
                 .set("updated_at", now);
         resourceNodeMapper.update(null, uw);
     }
 
     /**
-     * Same deleted_at as this trash operation. Independently trashed descendants stay TRASHED.
+     * Same trash_cohort as this node. Independently trashed descendants stay TRASHED.
      */
     private void activateTrashCohort(Long organizationId, ResourceNode node, Date now) {
         List<Long> restoreIds = cohortIds(organizationId, node, AuthzConstants.STATUS_TRASHED);
@@ -308,6 +312,7 @@ public class ResourceServiceImpl implements ResourceService {
                 .eq("status", AuthzConstants.STATUS_TRASHED)
                 .set("status", AuthzConstants.STATUS_ACTIVE)
                 .set("deleted_at", null)
+                .set("trash_cohort", null)
                 .set("updated_at", now);
         resourceNodeMapper.update(null, uw);
     }
@@ -327,13 +332,13 @@ public class ResourceServiceImpl implements ResourceService {
     }
 
     /**
-     * Node itself, plus descendants in the same status with the same deleted_at.
-     * Null deleted_at matches only the node so a missing timestamp cannot sweep other rows.
+     * Node itself, plus descendants in the same status with the same trash_cohort.
+     * Blank cohort matches only the node so a legacy row cannot sweep other rows.
      */
     private List<Long> cohortIds(Long organizationId, ResourceNode node, String status) {
         List<Long> ids = new ArrayList<Long>();
         ids.add(node.getId());
-        if (node.getDeletedAt() == null) {
+        if (StringUtils.isBlank(node.getTrashCohort())) {
             return ids;
         }
         List<ResourceNode> loaded = resourceNodeMapper.selectBatchIds(descendantIds(node.getId()));
@@ -350,7 +355,7 @@ public class ResourceServiceImpl implements ResourceService {
             if (!status.equals(candidate.getStatus())) {
                 continue;
             }
-            if (!node.getDeletedAt().equals(candidate.getDeletedAt())) {
+            if (!node.getTrashCohort().equals(candidate.getTrashCohort())) {
                 continue;
             }
             ids.add(candidate.getId());

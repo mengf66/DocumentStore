@@ -105,6 +105,7 @@ class ResourceServiceImplTest {
         assertNotNull(update.getSqlSet());
         assertTrue(update.getSqlSet().contains("status"));
         assertTrue(update.getSqlSet().contains("deleted_at"));
+        assertTrue(update.getSqlSet().contains("trash_cohort"));
         assertTrue(update.getSqlSegment().contains("id"));
         assertTrue(update.getSqlSegment().contains("status"));
         Map<String, Object> params = update.getParamNameValuePairs();
@@ -114,6 +115,7 @@ class ResourceServiceImplTest {
         assertTrue(paramsContain(params, CHILD_ID));
         assertTrue(paramsContain(params, GRAND_ID));
         assertTrue(containsDate(params));
+        assertNotNull(uuidParam(params));
         verify(resourceNodeMapper, never()).updateById(any(ResourceNode.class));
     }
 
@@ -136,14 +138,16 @@ class ResourceServiceImplTest {
 
     @Test
     void restore_leavesIndependentlyTrashedChild() {
-        Date cascadeAt = new Date(1_700_000_000_000L);
-        Date earlier = new Date(1_600_000_000_000L);
+        Date sameSecond = new Date(1_700_000_000_000L);
         ResourceNode folder = node(NODE_ID, PARENT_ID, AuthzConstants.RESOURCE_FOLDER, AuthzConstants.STATUS_TRASHED);
-        folder.setDeletedAt(cascadeAt);
+        folder.setDeletedAt(sameSecond);
+        folder.setTrashCohort("cohort-parent");
         ResourceNode cascadeChild = node(CHILD_ID, NODE_ID, AuthzConstants.RESOURCE_DOCUMENT, AuthzConstants.STATUS_TRASHED);
-        cascadeChild.setDeletedAt(new Date(cascadeAt.getTime()));
+        cascadeChild.setDeletedAt(new Date(sameSecond.getTime()));
+        cascadeChild.setTrashCohort("cohort-parent");
         ResourceNode independent = node(GRAND_ID, NODE_ID, AuthzConstants.RESOURCE_DOCUMENT, AuthzConstants.STATUS_TRASHED);
-        independent.setDeletedAt(earlier);
+        independent.setDeletedAt(new Date(sameSecond.getTime()));
+        independent.setTrashCohort("cohort-independent");
         ResourceNode parent = node(PARENT_ID, null, AuthzConstants.RESOURCE_SPACE_ROOT, AuthzConstants.STATUS_ACTIVE);
 
         when(resourceNodeMapper.selectById(NODE_ID)).thenReturn(folder);
@@ -159,19 +163,21 @@ class ResourceServiceImplTest {
         resourceService.restore(ORG_ID, USER_ID, NODE_ID);
 
         assertEquals(AuthzConstants.STATUS_TRASHED, independent.getStatus());
-        assertEquals(earlier, independent.getDeletedAt());
+        assertEquals("cohort-independent", independent.getTrashCohort());
+        assertEquals(sameSecond, independent.getDeletedAt());
 
         @SuppressWarnings("rawtypes")
         ArgumentCaptor<UpdateWrapper> updateCaptor = ArgumentCaptor.forClass(UpdateWrapper.class);
         verify(resourceNodeMapper).update(isNull(), updateCaptor.capture());
         UpdateWrapper<?> update = updateCaptor.getValue();
+        assertTrue(update.getSqlSet().contains("trash_cohort"));
         assertTrue(update.getSqlSegment().contains("id"));
         Map<String, Object> params = update.getParamNameValuePairs();
         assertTrue(paramsContain(params, NODE_ID));
         assertTrue(paramsContain(params, CHILD_ID));
         assertTrue(paramsContain(params, AuthzConstants.STATUS_ACTIVE));
         assertTrue(!paramsContain(params, GRAND_ID));
-        assertTrue(!paramsContain(params, earlier));
+        assertTrue(!paramsContain(params, "cohort-independent"));
     }
 
     @Test
@@ -369,6 +375,19 @@ class ResourceServiceImplTest {
             }
         }
         return false;
+    }
+
+    private static String uuidParam(Map<String, Object> params) {
+        if (params == null) {
+            return null;
+        }
+        for (Object value : params.values()) {
+            if (value instanceof String && ((String) value).matches(
+                    "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) {
+                return (String) value;
+            }
+        }
+        return null;
     }
 
     private static boolean containsDate(Map<String, Object> params) {
