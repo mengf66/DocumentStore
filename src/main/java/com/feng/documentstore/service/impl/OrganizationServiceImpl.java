@@ -86,7 +86,7 @@ public class OrganizationServiceImpl implements OrganizationService {
         adminRole.setCreatedAt(now);
         roleAssignmentMapper.insert(adminRole);
 
-        spaceService.ensureClubSpace(org.getId());
+        spaceService.ensureClubSpace(org.getId(), creatorUserId);
         spaceService.ensurePersonalSpace(org.getId(), creatorUserId);
 
         return org.getId();
@@ -152,7 +152,7 @@ public class OrganizationServiceImpl implements OrganizationService {
         dept.setCreatedAt(now);
         dept.setUpdatedAt(now);
         departmentMapper.insert(dept);
-        spaceService.ensureDepartmentSpace(orgId, dept.getId());
+        spaceService.ensureDepartmentSpace(orgId, dept.getId(), operatorId);
         return dept.getId();
     }
 

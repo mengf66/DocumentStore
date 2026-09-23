@@ -19,6 +19,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.stubbing.Answer;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -147,6 +148,52 @@ class SpaceServiceImplTest {
         verify(resourceNodeMapper, never()).insert(any(ResourceNode.class));
         verify(resourceClosureMapper, never()).insert(any(ResourceClosure.class));
         verify(resourceRelationMapper, never()).insert(any(ResourceRelation.class));
+    }
+
+    @Test
+    void ensurePersonalSpace_duplicateKeyOnInsert_isNoOp() {
+        when(spaceMapper.selectOne(any(Wrapper.class))).thenReturn(null);
+        when(spaceMapper.insert(any(Space.class)))
+                .thenThrow(new DuplicateKeyException("uk_space_identity"));
+
+        spaceService.ensurePersonalSpace(ORG_ID, USER_ID);
+
+        verify(spaceMapper, times(1)).insert(any(Space.class));
+        verify(resourceNodeMapper, never()).insert(any(ResourceNode.class));
+        verify(resourceClosureMapper, never()).insert(any(ResourceClosure.class));
+        verify(resourceRelationMapper, never()).insert(any(ResourceRelation.class));
+        verify(spaceMapper, never()).updateById(any(Space.class));
+    }
+
+    @Test
+    void ensurePersonalSpace_storesDepartmentIdSentinelZero() {
+        when(spaceMapper.selectOne(any(Wrapper.class))).thenReturn(null);
+        stubBootstrapInserts();
+
+        spaceService.ensurePersonalSpace(ORG_ID, USER_ID);
+
+        ArgumentCaptor<Space> spaceCaptor = ArgumentCaptor.forClass(Space.class);
+        verify(spaceMapper).insert(spaceCaptor.capture());
+        Space saved = spaceCaptor.getValue();
+        assertEquals(USER_ID, saved.getOwnerUserId());
+        assertEquals(SpaceServiceImpl.IDENTITY_NA, saved.getDepartmentId());
+    }
+
+    @Test
+    void ensureClubSpace_withCreatedBy_setsRootCreatedBy() {
+        when(spaceMapper.selectOne(any(Wrapper.class))).thenReturn(null);
+        stubBootstrapInserts();
+
+        spaceService.ensureClubSpace(ORG_ID, USER_ID);
+
+        ArgumentCaptor<ResourceNode> nodeCaptor = ArgumentCaptor.forClass(ResourceNode.class);
+        verify(resourceNodeMapper).insert(nodeCaptor.capture());
+        assertEquals(USER_ID, nodeCaptor.getValue().getCreatedBy());
+
+        ArgumentCaptor<Space> spaceCaptor = ArgumentCaptor.forClass(Space.class);
+        verify(spaceMapper).insert(spaceCaptor.capture());
+        assertEquals(SpaceServiceImpl.IDENTITY_NA, spaceCaptor.getValue().getOwnerUserId());
+        assertEquals(SpaceServiceImpl.IDENTITY_NA, spaceCaptor.getValue().getDepartmentId());
     }
 
     private void stubBootstrapInserts() {

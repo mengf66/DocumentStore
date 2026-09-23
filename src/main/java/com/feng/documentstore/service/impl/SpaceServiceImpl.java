@@ -14,6 +14,7 @@ import com.feng.documentstore.model.domain.ResourceRelation;
 import com.feng.documentstore.model.domain.Space;
 import com.feng.documentstore.service.SpaceService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,11 +22,15 @@ import java.util.Date;
 
 /**
  * 空间 bootstrap：space + SPACE_ROOT + closure 自环 + 默认 resource_relation。
+ * Identity: UNIQUE(organization_id, type, owner_user_id, department_id); 0 = N/A sentinel.
  */
 @Service
 public class SpaceServiceImpl implements SpaceService {
 
-    /** created_by for roots when no acting user is available (club/dept bootstrap). */
+    /** Sentinel for owner_user_id / department_id when the field does not apply. */
+    public static final long IDENTITY_NA = 0L;
+
+    /** created_by when no acting user is available. */
     private static final long SYSTEM_BOOTSTRAP_USER_ID = 0L;
 
     @Autowired
@@ -53,7 +58,7 @@ public class SpaceServiceImpl implements SpaceService {
                 orgId,
                 AuthzConstants.SPACE_PERSONAL,
                 userId,
-                null,
+                IDENTITY_NA,
                 "Personal Space",
                 userId,
                 AuthzConstants.SUBJECT_USER,
@@ -64,6 +69,12 @@ public class SpaceServiceImpl implements SpaceService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void ensureClubSpace(Long orgId) {
+        ensureClubSpace(orgId, SYSTEM_BOOTSTRAP_USER_ID);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void ensureClubSpace(Long orgId, Long createdBy) {
         if (orgId == null) {
             throw new BusinessException(ErrorCode.NULL_ERROR);
         }
@@ -73,10 +84,10 @@ public class SpaceServiceImpl implements SpaceService {
         bootstrapSpace(
                 orgId,
                 AuthzConstants.SPACE_CLUB,
-                null,
-                null,
+                IDENTITY_NA,
+                IDENTITY_NA,
                 "Club Space",
-                SYSTEM_BOOTSTRAP_USER_ID,
+                normalizeCreatedBy(createdBy),
                 AuthzConstants.SUBJECT_ORGANIZATION,
                 orgId,
                 AuthzConstants.REL_VIEWER);
@@ -85,6 +96,12 @@ public class SpaceServiceImpl implements SpaceService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void ensureDepartmentSpace(Long orgId, Long departmentId) {
+        ensureDepartmentSpace(orgId, departmentId, SYSTEM_BOOTSTRAP_USER_ID);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void ensureDepartmentSpace(Long orgId, Long departmentId, Long createdBy) {
         if (orgId == null || departmentId == null) {
             throw new BusinessException(ErrorCode.NULL_ERROR);
         }
@@ -94,13 +111,20 @@ public class SpaceServiceImpl implements SpaceService {
         bootstrapSpace(
                 orgId,
                 AuthzConstants.SPACE_DEPARTMENT,
-                null,
+                IDENTITY_NA,
                 departmentId,
                 "Department Space",
-                SYSTEM_BOOTSTRAP_USER_ID,
+                normalizeCreatedBy(createdBy),
                 AuthzConstants.SUBJECT_DEPARTMENT,
                 departmentId,
                 AuthzConstants.REL_VIEWER);
+    }
+
+    private static long normalizeCreatedBy(Long createdBy) {
+        if (createdBy == null || createdBy <= 0L) {
+            return SYSTEM_BOOTSTRAP_USER_ID;
+        }
+        return createdBy;
     }
 
     private Space findPersonalSpace(Long orgId, Long userId) {
@@ -108,14 +132,17 @@ public class SpaceServiceImpl implements SpaceService {
                 new LambdaQueryWrapper<Space>()
                         .eq(Space::getOrganizationId, orgId)
                         .eq(Space::getType, AuthzConstants.SPACE_PERSONAL)
-                        .eq(Space::getOwnerUserId, userId));
+                        .eq(Space::getOwnerUserId, userId)
+                        .eq(Space::getDepartmentId, IDENTITY_NA));
     }
 
     private Space findClubSpace(Long orgId) {
         return spaceMapper.selectOne(
                 new LambdaQueryWrapper<Space>()
                         .eq(Space::getOrganizationId, orgId)
-                        .eq(Space::getType, AuthzConstants.SPACE_CLUB));
+                        .eq(Space::getType, AuthzConstants.SPACE_CLUB)
+                        .eq(Space::getOwnerUserId, IDENTITY_NA)
+                        .eq(Space::getDepartmentId, IDENTITY_NA));
     }
 
     private Space findDepartmentSpace(Long orgId, Long departmentId) {
@@ -123,11 +150,13 @@ public class SpaceServiceImpl implements SpaceService {
                 new LambdaQueryWrapper<Space>()
                         .eq(Space::getOrganizationId, orgId)
                         .eq(Space::getType, AuthzConstants.SPACE_DEPARTMENT)
+                        .eq(Space::getOwnerUserId, IDENTITY_NA)
                         .eq(Space::getDepartmentId, departmentId));
     }
 
     /**
      * Insert space, SPACE_ROOT node, self-loop closure depth 0, default relation; set root_resource_id.
+     * Concurrent insert on uk_space_identity → DuplicateKeyException → no-op.
      */
     private void bootstrapSpace(
             Long orgId,
@@ -144,13 +173,18 @@ public class SpaceServiceImpl implements SpaceService {
         Space space = new Space();
         space.setOrganizationId(orgId);
         space.setType(spaceType);
-        space.setOwnerUserId(ownerUserId);
-        space.setDepartmentId(departmentId);
+        space.setOwnerUserId(ownerUserId != null ? ownerUserId : IDENTITY_NA);
+        space.setDepartmentId(departmentId != null ? departmentId : IDENTITY_NA);
         space.setRootResourceId(null);
         space.setStatus(AuthzConstants.STATUS_ACTIVE);
         space.setCreatedAt(now);
         space.setUpdatedAt(now);
-        spaceMapper.insert(space);
+        try {
+            spaceMapper.insert(space);
+        } catch (DuplicateKeyException ex) {
+            // Another concurrent ensure won the unique identity race.
+            return;
+        }
 
         ResourceNode root = new ResourceNode();
         root.setOrganizationId(orgId);

@@ -95,16 +95,18 @@ CREATE TABLE IF NOT EXISTS `role_assignment` (
   UNIQUE KEY `uk_role` (`user_id`, `role_code`, `scope_type`, `scope_id`)
 );
 
+-- owner_user_id / department_id use 0 when N/A so UNIQUE works on MySQL (NULLs are distinct)
 CREATE TABLE IF NOT EXISTS `space` (
   `id` BIGINT PRIMARY KEY AUTO_INCREMENT,
   `organization_id` BIGINT NOT NULL,
   `type` VARCHAR(32) NOT NULL,
-  `owner_user_id` BIGINT NULL,
-  `department_id` BIGINT NULL,
+  `owner_user_id` BIGINT NOT NULL DEFAULT 0,
+  `department_id` BIGINT NOT NULL DEFAULT 0,
   `root_resource_id` BIGINT NULL,
   `status` VARCHAR(32) NOT NULL DEFAULT 'ACTIVE',
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY `uk_space_identity` (`organization_id`, `type`, `owner_user_id`, `department_id`),
   KEY `idx_org_type` (`organization_id`, `type`)
 );
 
