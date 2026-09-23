@@ -16,8 +16,10 @@ import com.feng.documentstore.model.domain.Organization;
 import com.feng.documentstore.model.domain.OrganizationMember;
 import com.feng.documentstore.model.domain.RoleAssignment;
 import com.feng.documentstore.service.OrganizationService;
+import com.feng.documentstore.service.SpaceService;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -48,6 +50,10 @@ public class OrganizationServiceImpl implements OrganizationService {
 
     @Autowired
     private RoleAssignmentMapper roleAssignmentMapper;
+
+    @Lazy
+    @Autowired
+    private SpaceService spaceService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -80,6 +86,9 @@ public class OrganizationServiceImpl implements OrganizationService {
         adminRole.setCreatedAt(now);
         roleAssignmentMapper.insert(adminRole);
 
+        spaceService.ensureClubSpace(org.getId());
+        spaceService.ensurePersonalSpace(org.getId(), creatorUserId);
+
         return org.getId();
     }
 
@@ -92,6 +101,7 @@ public class OrganizationServiceImpl implements OrganizationService {
             throw new BusinessException(ErrorCode.NULL_ERROR);
         }
         upsertOrgMember(orgId, userId);
+        spaceService.ensurePersonalSpace(orgId, userId);
     }
 
     @Override
@@ -142,6 +152,7 @@ public class OrganizationServiceImpl implements OrganizationService {
         dept.setCreatedAt(now);
         dept.setUpdatedAt(now);
         departmentMapper.insert(dept);
+        spaceService.ensureDepartmentSpace(orgId, dept.getId());
         return dept.getId();
     }
 

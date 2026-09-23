@@ -47,6 +47,8 @@ class OrganizationServiceImplTest {
     private DepartmentMemberMapper departmentMemberMapper;
     @Mock
     private RoleAssignmentMapper roleAssignmentMapper;
+    @Mock
+    private SpaceService spaceService;
 
     @InjectMocks
     private OrganizationServiceImpl organizationService;
@@ -65,6 +67,7 @@ class OrganizationServiceImplTest {
         ReflectionTestUtils.setField(organizationService, "departmentMapper", departmentMapper);
         ReflectionTestUtils.setField(organizationService, "departmentMemberMapper", departmentMemberMapper);
         ReflectionTestUtils.setField(organizationService, "roleAssignmentMapper", roleAssignmentMapper);
+        ReflectionTestUtils.setField(organizationService, "spaceService", spaceService);
     }
 
     private Organization activeOrg() {
@@ -100,6 +103,7 @@ class OrganizationServiceImplTest {
         assertEquals(ORG_ID, saved.getOrganizationId());
         assertEquals(USER_ID, saved.getUserId());
         assertEquals(AuthzConstants.STATUS_ACTIVE, saved.getStatus());
+        verify(spaceService).ensurePersonalSpace(ORG_ID, USER_ID);
     }
 
     @Test

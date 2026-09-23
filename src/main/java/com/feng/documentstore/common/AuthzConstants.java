@@ -66,4 +66,9 @@ public final class AuthzConstants {
     // ---- audit result ----
     public static final String RESULT_ALLOW = "ALLOW";
     public static final String RESULT_DENY = "DENY";
+
+    // ---- grant sources ----
+    public static final String GRANT_SOURCE_DIRECT = "DIRECT";
+    public static final String GRANT_SOURCE_INVITATION = "INVITATION";
+    public static final String GRANT_SOURCE_SPACE_INITIALIZATION = "SPACE_INITIALIZATION";
 }
