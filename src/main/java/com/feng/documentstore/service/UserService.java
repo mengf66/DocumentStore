@@ -13,4 +13,9 @@ import com.feng.documentstore.model.response.SafetyUser;
 public interface UserService extends IService<User> {
 
     public R<SafetyUser> login(String studentNumber, String password, String securityCode);
+
+    /**
+     * Minimal register: no org membership. Login name goes in student_number.
+     */
+    R<SafetyUser> register(String studentNumber, String password, String name);
 }

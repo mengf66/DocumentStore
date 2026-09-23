@@ -55,6 +55,33 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
     private PasswordEncoder passwordEncoder;
 
     @Override
+    public R<SafetyUser> register(String studentNumber, String password, String name) {
+        if (StringUtils.isAnyEmpty(studentNumber, password, name)) {
+            return R.failed(ErrorCode.NULL_ERROR);
+        }
+
+        LambdaQueryWrapper<User> queryWrapper = new LambdaQueryWrapper<>();
+        queryWrapper.eq(User::getStudentNumber, studentNumber);
+        if (userMapper.selectOne(queryWrapper) != null) {
+            return R.failed(ErrorCode.CONFLICT);
+        }
+
+        User user = new User();
+        user.setStudentNumber(studentNumber);
+        user.setPassword(passwordEncoder.encode(password));
+        user.setName(name);
+        user.setStatus(AccountStatus.ACTIVE.name());
+        user.setTokenVersion(0);
+        Date now = new Date();
+        user.setCreateTime(now);
+        user.setUpdateTime(now);
+        userMapper.insert(user);
+
+        SafetyUser safetyUser = BeanUtil.copyProperties(user, SafetyUser.class);
+        return R.ok(safetyUser);
+    }
+
+    @Override
     public R<SafetyUser> login(String studentNumber, String password, String securityCode) {
         if (StringUtils.isAnyEmpty(studentNumber, password, securityCode)) {
             return R.failed(ErrorCode.NULL_ERROR);
