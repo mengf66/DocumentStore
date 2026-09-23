@@ -19,7 +19,17 @@ public enum ErrorCode implements IErrorCode {
 
     USER_SECURITY_CODE_ERROR(4103, "验证码错误", "验证码错误"),
 
-    USER_LOCKED_FOR_RETRY(4111, "重试次数超过限制", "重试次数超过限制");
+    USER_LOCKED_FOR_RETRY(4111, "重试次数超过限制", "重试次数超过限制"),
+
+    UNAUTHORIZED(4010, "未认证", "未认证"),
+
+    FORBIDDEN(4030, "无权限", "无权限"),
+
+    NOT_FOUND(4040, "资源不存在", "资源不存在"),
+
+    CONFLICT(4090, "状态冲突", "状态冲突"),
+
+    GONE(4100, "已失效", "链接或资源已失效");
 
     /**
      * 状态码信息

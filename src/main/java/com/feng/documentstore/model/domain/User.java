@@ -33,6 +33,18 @@ public class User {
     private String password;
 
     /**
+     * 账号状态 ACTIVE/LOCKED/DISABLED
+     */
+    @TableField("status")
+    private String status;
+
+    /**
+     * JWT 版本，递增后旧令牌失效
+     */
+    @TableField("token_version")
+    private Integer tokenVersion;
+
+    /**
      * 姓名
      */
     @TableField(value = "name")
@@ -107,6 +119,8 @@ public class User {
         return (this.getId() == null ? other.getId() == null : this.getId().equals(other.getId()))
             && (this.getStudentNumber() == null ? other.getStudentNumber() == null : this.getStudentNumber().equals(other.getStudentNumber()))
             && (this.getPassword() == null ? other.getPassword() == null : this.getPassword().equals(other.getPassword()))
+            && (this.getStatus() == null ? other.getStatus() == null : this.getStatus().equals(other.getStatus()))
+            && (this.getTokenVersion() == null ? other.getTokenVersion() == null : this.getTokenVersion().equals(other.getTokenVersion()))
             && (this.getName() == null ? other.getName() == null : this.getName().equals(other.getName()))
             && (this.getGender() == null ? other.getGender() == null : this.getGender().equals(other.getGender()))
             && (this.getAge() == null ? other.getAge() == null : this.getAge().equals(other.getAge()))
@@ -126,6 +140,8 @@ public class User {
         result = prime * result + ((getId() == null) ? 0 : getId().hashCode());
         result = prime * result + ((getStudentNumber() == null) ? 0 : getStudentNumber().hashCode());
         result = prime * result + ((getPassword() == null) ? 0 : getPassword().hashCode());
+        result = prime * result + ((getStatus() == null) ? 0 : getStatus().hashCode());
+        result = prime * result + ((getTokenVersion() == null) ? 0 : getTokenVersion().hashCode());
         result = prime * result + ((getName() == null) ? 0 : getName().hashCode());
         result = prime * result + ((getGender() == null) ? 0 : getGender().hashCode());
         result = prime * result + ((getAge() == null) ? 0 : getAge().hashCode());
@@ -148,6 +164,8 @@ public class User {
         sb.append(", id=").append(id);
         sb.append(", studentNumber=").append(studentNumber);
         sb.append(", password=").append(password);
+        sb.append(", status=").append(status);
+        sb.append(", tokenVersion=").append(tokenVersion);
         sb.append(", name=").append(name);
         sb.append(", gender=").append(gender);
         sb.append(", age=").append(age);
