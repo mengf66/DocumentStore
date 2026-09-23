@@ -6,6 +6,8 @@ import com.feng.documentstore.service.AuditService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Date;
 
@@ -19,7 +21,13 @@ public class AuditServiceImpl implements AuditService {
     @Autowired
     private AuditEventMapper auditEventMapper;
 
+    /**
+     * REQUIRES_NEW so a DENY/SUCCESS row commits even if the caller's @Transactional
+     * later rolls back (e.g. BusinessException after AuthorizationService DENY audit).
+     * Callers must go through the Spring proxy (other beans), not this.
+     */
     @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void record(Long organizationId, Long actorUserId, String action, Long resourceId,
                        String result, String reasonCode) {
         try {

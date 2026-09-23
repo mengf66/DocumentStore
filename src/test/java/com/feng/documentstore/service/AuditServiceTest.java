@@ -12,6 +12,10 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.lang.reflect.Method;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -65,5 +69,14 @@ class AuditServiceTest {
                 AuthzConstants.RESULT_SUCCESS, null));
 
         verify(auditEventMapper).insert(any(AuditEvent.class));
+    }
+
+    @Test
+    void record_usesRequiresNewSoCallerRollbackDoesNotDropAudit() throws Exception {
+        Method method = AuditServiceImpl.class.getMethod(
+                "record", Long.class, Long.class, String.class, Long.class, String.class, String.class);
+        Transactional tx = method.getAnnotation(Transactional.class);
+        assertNotNull(tx);
+        assertEquals(Propagation.REQUIRES_NEW, tx.propagation());
     }
 }
