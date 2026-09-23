@@ -14,6 +14,7 @@ import com.feng.documentstore.model.domain.ResourceNode;
 import com.feng.documentstore.model.domain.ResourceRelation;
 import com.feng.documentstore.model.domain.Space;
 import com.feng.documentstore.model.response.AuthorizationDecision;
+import com.feng.documentstore.service.AuditService;
 import com.feng.documentstore.service.AuthorizationService;
 import com.feng.documentstore.service.ResourceService;
 import org.apache.commons.lang3.StringUtils;
@@ -63,6 +64,9 @@ public class ResourceServiceImpl implements ResourceService {
 
     @Autowired
     private AuthorizationService authorizationService;
+
+    @Autowired
+    private AuditService auditService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -230,6 +234,8 @@ public class ResourceServiceImpl implements ResourceService {
         }
         Date now = new Date();
         trashActiveSubtree(organizationId, resourceId, now);
+        auditService.record(organizationId, userId, AuthzConstants.AUDIT_TRASH, resourceId,
+                AuthzConstants.RESULT_SUCCESS, null);
     }
 
     @Override
@@ -282,6 +288,8 @@ public class ResourceServiceImpl implements ResourceService {
         }
         Date now = new Date();
         purgeTrashCohort(organizationId, node, now);
+        auditService.record(organizationId, userId, AuthzConstants.ACTION_PURGE, resourceId,
+                AuthzConstants.RESULT_SUCCESS, null);
     }
 
     @Override

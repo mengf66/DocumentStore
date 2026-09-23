@@ -57,6 +57,8 @@ class ResourceServiceImplTest {
     private SpaceMapper spaceMapper;
     @Mock
     private AuthorizationService authorizationService;
+    @Mock
+    private AuditService auditService;
 
     @InjectMocks
     private ResourceServiceImpl resourceService;
@@ -80,6 +82,7 @@ class ResourceServiceImplTest {
         ReflectionTestUtils.setField(resourceService, "resourceRelationMapper", resourceRelationMapper);
         ReflectionTestUtils.setField(resourceService, "spaceMapper", spaceMapper);
         ReflectionTestUtils.setField(resourceService, "authorizationService", authorizationService);
+        ReflectionTestUtils.setField(resourceService, "auditService", auditService);
     }
 
     @Test

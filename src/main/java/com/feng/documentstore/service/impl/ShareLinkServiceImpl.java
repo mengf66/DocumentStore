@@ -15,6 +15,7 @@ import com.feng.documentstore.model.response.AuthorizationDecision;
 import com.feng.documentstore.model.response.PublicResourceView;
 import com.feng.documentstore.model.response.ShareClaimResult;
 import com.feng.documentstore.model.response.ShareLinkCreated;
+import com.feng.documentstore.service.AuditService;
 import com.feng.documentstore.service.AuthorizationService;
 import com.feng.documentstore.service.ShareLinkService;
 import org.apache.commons.lang3.StringUtils;
@@ -53,6 +54,9 @@ public class ShareLinkServiceImpl implements ShareLinkService {
     @Autowired
     private AuthorizationService authorizationService;
 
+    @Autowired
+    private AuditService auditService;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ShareLinkCreated create(Long organizationId, Long actorUserId, Long resourceId,
@@ -85,6 +89,9 @@ public class ShareLinkServiceImpl implements ShareLinkService {
         row.setCreatedAt(now);
         shareLinkMapper.insert(row);
 
+        auditService.record(organizationId, actorUserId, AuthzConstants.AUDIT_SHARE_LINK_CREATE,
+                resourceId, AuthzConstants.RESULT_SUCCESS, null);
+
         ShareLinkCreated created = new ShareLinkCreated();
         created.setId(row.getId());
         created.setToken(rawToken);
@@ -113,6 +120,8 @@ public class ShareLinkServiceImpl implements ShareLinkService {
         UpdateWrapper<ShareLink> uw = new UpdateWrapper<ShareLink>();
         uw.eq("id", link.getId()).set("status", AuthzConstants.STATUS_REVOKED);
         shareLinkMapper.update(null, uw);
+        auditService.record(organizationId, actorUserId, AuthzConstants.AUDIT_SHARE_LINK_REVOKE,
+                resourceId, AuthzConstants.RESULT_SUCCESS, null);
     }
 
     @Override
@@ -136,6 +145,9 @@ public class ShareLinkServiceImpl implements ShareLinkService {
         view.setName(node.getName());
         view.setType(node.getType());
         view.setContentPlaceholder(PublicResourceView.CONTENT_PLACEHOLDER);
+        // actor null: L1 has no login. Never audit the raw token.
+        auditService.record(link.getOrganizationId(), null, AuthzConstants.AUDIT_SHARE_LINK_PUBLIC_READ,
+                node.getId(), AuthzConstants.RESULT_SUCCESS, null);
         return view;
     }
 
@@ -155,11 +167,15 @@ public class ShareLinkServiceImpl implements ShareLinkService {
         // VIEWER < EDITOR < OWNER. Equal or higher ACTIVE grants are already claimed.
         if (isActiveAtLeast(existing, relation)) {
             result.setRelation(existing.getRelation());
+            auditService.record(node.getOrganizationId(), userId, AuthzConstants.AUDIT_SHARE_LINK_CLAIM,
+                    node.getId(), AuthzConstants.RESULT_SUCCESS, null);
             return result;
         }
         writeUserRelation(link, userId, relation, existing);
         incrementClaims(link);
         result.setRelation(relation);
+        auditService.record(node.getOrganizationId(), userId, AuthzConstants.AUDIT_SHARE_LINK_CLAIM,
+                node.getId(), AuthzConstants.RESULT_SUCCESS, null);
         return result;
     }
 

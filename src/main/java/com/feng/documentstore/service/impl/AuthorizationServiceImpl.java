@@ -14,6 +14,7 @@ import com.feng.documentstore.model.domain.ResourceRelation;
 import com.feng.documentstore.model.domain.Space;
 import com.feng.documentstore.model.domain.User;
 import com.feng.documentstore.model.response.AuthorizationDecision;
+import com.feng.documentstore.service.AuditService;
 import com.feng.documentstore.service.AuthorizationService;
 import com.feng.documentstore.service.OrganizationService;
 import org.apache.commons.lang3.StringUtils;
@@ -57,8 +58,17 @@ public class AuthorizationServiceImpl implements AuthorizationService {
     @Autowired
     private OrganizationService organizationService;
 
+    @Autowired
+    private AuditService auditService;
+
     @Override
     public AuthorizationDecision check(Long userId, Long organizationId, Long resourceId, String action) {
+        AuthorizationDecision decision = evaluate(userId, organizationId, resourceId, action);
+        auditDecision(userId, organizationId, resourceId, action, decision);
+        return decision;
+    }
+
+    private AuthorizationDecision evaluate(Long userId, Long organizationId, Long resourceId, String action) {
         if (userId == null || organizationId == null || resourceId == null || StringUtils.isBlank(action)) {
             return deny(AuthorizationDecision.REASON_INVALID_REQUEST);
         }
@@ -124,6 +134,33 @@ public class AuthorizationServiceImpl implements AuthorizationService {
             return deny(AuthorizationDecision.REASON_MEMBERSHIP_INACTIVE);
         }
         return deny(AuthorizationDecision.REASON_INSUFFICIENT_PERMISSION);
+    }
+
+    /**
+     * All denials; allows only for SHARE / DELETE / RESTORE / PURGE.
+     */
+    private void auditDecision(Long userId, Long organizationId, Long resourceId, String action,
+                               AuthorizationDecision decision) {
+        if (decision == null || auditService == null) {
+            return;
+        }
+        if (decision.isAllowed()) {
+            if (!isSensitiveAuditAction(action)) {
+                return;
+            }
+            auditService.record(organizationId, userId, action, resourceId,
+                    AuthzConstants.RESULT_ALLOW, decision.getReasonCode());
+            return;
+        }
+        auditService.record(organizationId, userId, action, resourceId,
+                AuthzConstants.RESULT_DENY, decision.getReasonCode());
+    }
+
+    private static boolean isSensitiveAuditAction(String action) {
+        return AuthzConstants.ACTION_SHARE.equals(action)
+                || AuthzConstants.ACTION_DELETE.equals(action)
+                || AuthzConstants.ACTION_RESTORE.equals(action)
+                || AuthzConstants.ACTION_PURGE.equals(action);
     }
 
     @Override

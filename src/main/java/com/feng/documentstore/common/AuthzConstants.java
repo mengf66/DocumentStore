@@ -66,6 +66,14 @@ public final class AuthzConstants {
     // ---- audit result ----
     public static final String RESULT_ALLOW = "ALLOW";
     public static final String RESULT_DENY = "DENY";
+    public static final String RESULT_SUCCESS = "SUCCESS";
+
+    // ---- audit action labels (business ops beyond authz action names) ----
+    public static final String AUDIT_SHARE_LINK_CREATE = "SHARE_LINK_CREATE";
+    public static final String AUDIT_SHARE_LINK_REVOKE = "SHARE_LINK_REVOKE";
+    public static final String AUDIT_SHARE_LINK_PUBLIC_READ = "SHARE_LINK_PUBLIC_READ";
+    public static final String AUDIT_SHARE_LINK_CLAIM = "SHARE_LINK_CLAIM";
+    public static final String AUDIT_TRASH = "TRASH";
 
     // ---- grant sources ----
     public static final String GRANT_SOURCE_DIRECT = "DIRECT";

@@ -61,6 +61,8 @@ class ShareLinkServiceTest {
     private ResourceRelationMapper resourceRelationMapper;
     @Mock
     private AuthorizationService authorizationService;
+    @Mock
+    private AuditService auditService;
 
     @InjectMocks
     private ShareLinkServiceImpl shareLinkService;
@@ -79,6 +81,7 @@ class ShareLinkServiceTest {
         ReflectionTestUtils.setField(shareLinkService, "resourceNodeMapper", resourceNodeMapper);
         ReflectionTestUtils.setField(shareLinkService, "resourceRelationMapper", resourceRelationMapper);
         ReflectionTestUtils.setField(shareLinkService, "authorizationService", authorizationService);
+        ReflectionTestUtils.setField(shareLinkService, "auditService", auditService);
     }
 
     @Test
@@ -468,12 +471,14 @@ class ShareLinkServiceTest {
         ResourceRelationMapper relations = mock(ResourceRelationMapper.class);
         SpaceMapper spaces = mock(SpaceMapper.class);
         OrganizationService orgs = mock(OrganizationService.class);
+        AuditService audit = mock(AuditService.class);
         ReflectionTestUtils.setField(authz, "userMapper", users);
         ReflectionTestUtils.setField(authz, "resourceNodeMapper", nodes);
         ReflectionTestUtils.setField(authz, "resourceClosureMapper", closures);
         ReflectionTestUtils.setField(authz, "resourceRelationMapper", relations);
         ReflectionTestUtils.setField(authz, "spaceMapper", spaces);
         ReflectionTestUtils.setField(authz, "organizationService", orgs);
+        ReflectionTestUtils.setField(authz, "auditService", audit);
 
         User user = new User();
         user.setId(CLAIMER_ID);
