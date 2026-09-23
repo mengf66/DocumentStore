@@ -106,14 +106,18 @@ public class AuthorizationServiceImpl implements AuthorizationService {
             }
         }
 
-        List<Long> deptIds = member
-                ? organizationService.listActiveDepartmentIds(organizationId, userId)
-                : Collections.<Long>emptyList();
-        for (int i = 0; i < chain.size(); i++) {
-            ResourceRelation hit = findGrantingRelation(
-                    relations.get(chain.get(i).getId()), userId, member, deptIds, organizationId, action);
-            if (hit != null) {
-                return allowRelation(i == 0, hit);
+        // Team PURGE is CLUB_ADMIN only. OWNER/EDITOR/leader relations do not grant it.
+        // Personal PURGE stays with the space owner (governance) or an OWNER relation.
+        if (!isTeamSpacePurge(action, space)) {
+            List<Long> deptIds = member
+                    ? organizationService.listActiveDepartmentIds(organizationId, userId)
+                    : Collections.<Long>emptyList();
+            for (int i = 0; i < chain.size(); i++) {
+                ResourceRelation hit = findGrantingRelation(
+                        relations.get(chain.get(i).getId()), userId, member, deptIds, organizationId, action);
+                if (hit != null) {
+                    return allowRelation(i == 0, hit);
+                }
             }
         }
         if (!member && !hasUserRelation(chain, relations, userId)) {
@@ -342,6 +346,10 @@ public class AuthorizationServiceImpl implements AuthorizationService {
     private static boolean isTeamSpace(Space space) {
         return AuthzConstants.SPACE_CLUB.equals(space.getType())
                 || AuthzConstants.SPACE_DEPARTMENT.equals(space.getType());
+    }
+
+    private static boolean isTeamSpacePurge(String action, Space space) {
+        return AuthzConstants.ACTION_PURGE.equals(action) && isTeamSpace(space);
     }
 
     private static boolean isPersonalOwner(Space space, Long userId) {

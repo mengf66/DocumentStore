@@ -29,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
@@ -341,6 +342,42 @@ class AuthorizationServiceTest {
                 relation(9021L, GRANDPARENT_ID, AuthzConstants.SUBJECT_USER, USER_ID, AuthzConstants.REL_OWNER)));
 
         assertFalse(check(RESOURCE_ID, AuthzConstants.ACTION_EDIT).isAllowed());
+    }
+
+    @Test
+    void departmentOwnerRelation_deniesPurge_clubAdminAllowsPurge() {
+        User owner = new User();
+        owner.setId(USER_ID);
+        owner.setStatus(AuthzConstants.STATUS_ACTIVE);
+        User admin = new User();
+        admin.setId(OTHER_USER_ID);
+        admin.setStatus(AuthzConstants.STATUS_ACTIVE);
+        when(userMapper.selectById(any())).thenAnswer(invocation -> {
+            Object id = invocation.getArgument(0);
+            if (USER_ID.equals(id)) {
+                return owner;
+            }
+            if (OTHER_USER_ID.equals(id)) {
+                return admin;
+            }
+            return null;
+        });
+        when(organizationService.isActiveOrgMember(eq(ORG_ID), any())).thenReturn(true);
+        ResourceNode node = node(RESOURCE_ID, SPACE_ID, AuthzConstants.RESOURCE_DOCUMENT,
+                AuthzConstants.RESTRICTED, AuthzConstants.STATUS_ACTIVE);
+        when(resourceNodeMapper.selectById(RESOURCE_ID)).thenReturn(node);
+        when(spaceMapper.selectById(SPACE_ID)).thenReturn(departmentSpace(DEPT_ID));
+        lenient().when(organizationService.hasRole(OTHER_USER_ID, AuthzConstants.ROLE_CLUB_ADMIN,
+                AuthzConstants.SCOPE_ORGANIZATION, ORG_ID)).thenReturn(true);
+        when(resourceRelationMapper.selectList(any(Wrapper.class))).thenReturn(Collections.singletonList(
+                relation(9040L, RESOURCE_ID, AuthzConstants.SUBJECT_USER, USER_ID, AuthzConstants.REL_OWNER)));
+
+        assertFalse(check(RESOURCE_ID, AuthzConstants.ACTION_PURGE).isAllowed());
+
+        AuthorizationDecision adminPurge = authorizationService.check(
+                OTHER_USER_ID, ORG_ID, RESOURCE_ID, AuthzConstants.ACTION_PURGE);
+        assertTrue(adminPurge.isAllowed());
+        assertEquals(AuthzConstants.ROLE_CLUB_ADMIN, adminPurge.getMatchedRelation());
     }
 
     @Test
