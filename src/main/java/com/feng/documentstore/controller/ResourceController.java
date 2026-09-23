@@ -4,9 +4,11 @@ import com.baomidou.mybatisplus.extension.api.R;
 import com.feng.documentstore.common.ErrorCode;
 import com.feng.documentstore.exception.BusinessException;
 import com.feng.documentstore.model.domain.ResourceNode;
+import com.feng.documentstore.model.domain.ResourceRelation;
 import com.feng.documentstore.model.request.CreateResourceRequest;
 import com.feng.documentstore.model.request.MoveRequest;
 import com.feng.documentstore.model.request.RenameRequest;
+import com.feng.documentstore.model.request.ShareRequest;
 import com.feng.documentstore.service.ResourceService;
 import com.feng.documentstore.utils.RequestAuth;
 import lombok.RequiredArgsConstructor;
@@ -23,7 +25,7 @@ import javax.servlet.http.HttpServletRequest;
 import java.util.List;
 
 /**
- * Resource tree and recycle-bin HTTP APIs. Organization is header {@code X-Organization-Id} only.
+ * Resource tree, recycle-bin, and direct ACL HTTP APIs. Organization is header {@code X-Organization-Id} only.
  */
 @RestController
 @RequestMapping("/resources")
@@ -100,6 +102,32 @@ public class ResourceController {
         Long userId = RequestAuth.userId(request);
         resourceService.purge(organizationId, userId, id);
         return R.ok(null);
+    }
+
+    @PostMapping("/{id}/acl")
+    public R<Void> share(@PathVariable Long id, @RequestBody ShareRequest body, HttpServletRequest request) {
+        Long organizationId = organizationId(request);
+        Long userId = RequestAuth.userId(request);
+        if (body == null) {
+            throw new BusinessException(ErrorCode.NULL_ERROR);
+        }
+        resourceService.share(organizationId, userId, id, body.getUserId(), body.getRelation());
+        return R.ok(null);
+    }
+
+    @DeleteMapping("/{id}/acl/{userId}")
+    public R<Void> revokeShare(@PathVariable Long id, @PathVariable Long userId, HttpServletRequest request) {
+        Long organizationId = organizationId(request);
+        Long actorUserId = RequestAuth.userId(request);
+        resourceService.revokeShare(organizationId, actorUserId, id, userId);
+        return R.ok(null);
+    }
+
+    @GetMapping("/{id}/acl")
+    public R<List<ResourceRelation>> listAcl(@PathVariable Long id, HttpServletRequest request) {
+        Long organizationId = organizationId(request);
+        Long userId = RequestAuth.userId(request);
+        return R.ok(resourceService.listAcl(organizationId, userId, id));
     }
 
     /**

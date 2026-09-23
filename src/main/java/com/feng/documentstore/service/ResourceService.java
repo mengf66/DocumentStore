@@ -1,11 +1,12 @@
 package com.feng.documentstore.service;
 
 import com.feng.documentstore.model.domain.ResourceNode;
+import com.feng.documentstore.model.domain.ResourceRelation;
 
 import java.util.List;
 
 /**
- * 资源树 CRUD 与回收站。
+ * 资源树 CRUD、回收站与点名 ACL。
  */
 public interface ResourceService {
 
@@ -27,4 +28,19 @@ public interface ResourceService {
     void restore(Long organizationId, Long userId, Long resourceId);
 
     void purge(Long organizationId, Long userId, Long resourceId);
+
+    /**
+     * Grant or update a direct USER relation. Requires SHARE. relation is VIEWER, EDITOR, or OWNER.
+     */
+    void share(Long organizationId, Long actorUserId, Long resourceId, Long targetUserId, String relation);
+
+    /**
+     * Revoke a direct USER relation (status REVOKED). Requires SHARE.
+     */
+    void revokeShare(Long organizationId, Long actorUserId, Long resourceId, Long targetUserId);
+
+    /**
+     * ACTIVE USER relations on the resource. Requires SHARE.
+     */
+    List<ResourceRelation> listAcl(Long organizationId, Long actorUserId, Long resourceId);
 }

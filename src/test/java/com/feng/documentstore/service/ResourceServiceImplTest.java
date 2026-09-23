@@ -28,6 +28,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -63,12 +64,14 @@ class ResourceServiceImplTest {
     private static final Long ORG_ID = 10L;
     private static final Long OTHER_ORG_ID = 11L;
     private static final Long USER_ID = 2L;
+    private static final Long TARGET_USER_ID = 7L;
     private static final Long SPACE_ID = 50L;
     private static final Long NODE_ID = 200L;
     private static final Long CHILD_ID = 201L;
     private static final Long GRAND_ID = 202L;
     private static final Long PARENT_ID = 150L;
     private static final Long NEW_ID = 300L;
+    private static final Long RELATION_ID = 9001L;
 
     @BeforeEach
     void setUp() {
@@ -315,6 +318,109 @@ class ResourceServiceImplTest {
         verify(authorizationService, never()).check(any(), any(), any(), any());
     }
 
+    @Test
+    void share_insertsUserViewerActive() {
+        ResourceNode node = node(NODE_ID, PARENT_ID, AuthzConstants.RESOURCE_DOCUMENT, AuthzConstants.STATUS_ACTIVE);
+        when(resourceNodeMapper.selectById(NODE_ID)).thenReturn(node);
+        when(authorizationService.check(USER_ID, ORG_ID, NODE_ID, AuthzConstants.ACTION_SHARE)).thenReturn(allow());
+        when(resourceRelationMapper.selectList(any(Wrapper.class))).thenReturn(Collections.emptyList());
+
+        resourceService.share(ORG_ID, USER_ID, NODE_ID, TARGET_USER_ID, AuthzConstants.REL_VIEWER);
+
+        ArgumentCaptor<ResourceRelation> relCaptor = ArgumentCaptor.forClass(ResourceRelation.class);
+        verify(resourceRelationMapper).insert(relCaptor.capture());
+        ResourceRelation rel = relCaptor.getValue();
+        assertEquals(ORG_ID, rel.getOrganizationId());
+        assertEquals(NODE_ID, rel.getResourceId());
+        assertEquals(AuthzConstants.SUBJECT_USER, rel.getSubjectType());
+        assertEquals(TARGET_USER_ID, rel.getSubjectId());
+        assertEquals(AuthzConstants.REL_VIEWER, rel.getRelation());
+        assertEquals(USER_ID, rel.getGrantedBy());
+        assertEquals(AuthzConstants.GRANT_SOURCE_DIRECT, rel.getGrantSource());
+        assertEquals(AuthzConstants.STATUS_ACTIVE, rel.getStatus());
+        assertNotNull(rel.getCreatedAt());
+        verify(resourceRelationMapper, never()).update(any(), any());
+        verify(resourceRelationMapper, never()).updateById(any());
+    }
+
+    @Test
+    void share_upsertsExistingRelationToActiveViewer() {
+        ResourceNode node = node(NODE_ID, PARENT_ID, AuthzConstants.RESOURCE_DOCUMENT, AuthzConstants.STATUS_ACTIVE);
+        when(resourceNodeMapper.selectById(NODE_ID)).thenReturn(node);
+        when(authorizationService.check(USER_ID, ORG_ID, NODE_ID, AuthzConstants.ACTION_SHARE)).thenReturn(allow());
+        ResourceRelation existing = userRelation(RELATION_ID, TARGET_USER_ID, AuthzConstants.REL_EDITOR,
+                AuthzConstants.STATUS_REVOKED);
+        existing.setRevokedAt(new Date());
+        when(resourceRelationMapper.selectList(any(Wrapper.class))).thenReturn(Collections.singletonList(existing));
+
+        resourceService.share(ORG_ID, USER_ID, NODE_ID, TARGET_USER_ID, AuthzConstants.REL_VIEWER);
+
+        ArgumentCaptor<Wrapper> updateCaptor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(resourceRelationMapper).update(isNull(), updateCaptor.capture());
+        @SuppressWarnings("rawtypes")
+        AbstractWrapper update = (AbstractWrapper) updateCaptor.getValue();
+        Map<String, Object> params = update.getParamNameValuePairs();
+        assertTrue(paramsContain(params, AuthzConstants.REL_VIEWER));
+        assertTrue(paramsContain(params, AuthzConstants.STATUS_ACTIVE));
+        assertTrue(paramsContain(params, AuthzConstants.GRANT_SOURCE_DIRECT));
+        assertTrue(paramsContain(params, USER_ID));
+        assertTrue(paramsContain(params, null));
+        verify(resourceRelationMapper, never()).insert(any(ResourceRelation.class));
+    }
+
+    @Test
+    void share_invalidRelation_isNullError() {
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> resourceService.share(ORG_ID, USER_ID, NODE_ID, TARGET_USER_ID, "ADMIN"));
+
+        assertEquals(ErrorCode.NULL_ERROR, ex.getErrorCode());
+        verify(resourceNodeMapper, never()).selectById(any());
+        verify(authorizationService, never()).check(any(), any(), any(), any());
+    }
+
+    @Test
+    void revokeShare_setsRevokedStatus() {
+        ResourceNode node = node(NODE_ID, PARENT_ID, AuthzConstants.RESOURCE_DOCUMENT, AuthzConstants.STATUS_ACTIVE);
+        when(resourceNodeMapper.selectById(NODE_ID)).thenReturn(node);
+        when(authorizationService.check(USER_ID, ORG_ID, NODE_ID, AuthzConstants.ACTION_SHARE)).thenReturn(allow());
+        ResourceRelation existing = userRelation(RELATION_ID, TARGET_USER_ID, AuthzConstants.REL_VIEWER,
+                AuthzConstants.STATUS_ACTIVE);
+        when(resourceRelationMapper.selectList(any(Wrapper.class))).thenReturn(Collections.singletonList(existing));
+
+        resourceService.revokeShare(ORG_ID, USER_ID, NODE_ID, TARGET_USER_ID);
+
+        ArgumentCaptor<Wrapper> updateCaptor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(resourceRelationMapper).update(isNull(), updateCaptor.capture());
+        @SuppressWarnings("rawtypes")
+        AbstractWrapper update = (AbstractWrapper) updateCaptor.getValue();
+        Map<String, Object> params = update.getParamNameValuePairs();
+        assertTrue(paramsContain(params, AuthzConstants.STATUS_REVOKED));
+        assertTrue(paramsContainDate(params));
+    }
+
+    @Test
+    void listAcl_returnsActiveUserRelationsOnly() {
+        ResourceNode node = node(NODE_ID, PARENT_ID, AuthzConstants.RESOURCE_DOCUMENT, AuthzConstants.STATUS_ACTIVE);
+        when(resourceNodeMapper.selectById(NODE_ID)).thenReturn(node);
+        when(authorizationService.check(USER_ID, ORG_ID, NODE_ID, AuthzConstants.ACTION_SHARE)).thenReturn(allow());
+        ResourceRelation active = userRelation(RELATION_ID, TARGET_USER_ID, AuthzConstants.REL_VIEWER,
+                AuthzConstants.STATUS_ACTIVE);
+        when(resourceRelationMapper.selectList(any(Wrapper.class))).thenReturn(Collections.singletonList(active));
+
+        List<ResourceRelation> rows = resourceService.listAcl(ORG_ID, USER_ID, NODE_ID);
+
+        assertEquals(1, rows.size());
+        assertEquals(TARGET_USER_ID, rows.get(0).getSubjectId());
+        ArgumentCaptor<Wrapper> queryCaptor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(resourceRelationMapper).selectList(queryCaptor.capture());
+        @SuppressWarnings("rawtypes")
+        AbstractWrapper query = (AbstractWrapper) queryCaptor.getValue();
+        assertTrue(query.getSqlSegment().contains("subject_type"));
+        assertTrue(paramsContain(query.getParamNameValuePairs(), AuthzConstants.SUBJECT_USER));
+        assertTrue(paramsContain(query.getParamNameValuePairs(), AuthzConstants.STATUS_ACTIVE));
+        assertTrue(paramsContain(query.getParamNameValuePairs(), NODE_ID));
+    }
+
     private static AuthorizationDecision allow() {
         AuthorizationDecision decision = new AuthorizationDecision();
         decision.setAllowed(true);
@@ -362,15 +468,40 @@ class ResourceServiceImplTest {
         return closure;
     }
 
+    private static ResourceRelation userRelation(Long id, Long subjectId, String relation, String status) {
+        ResourceRelation rel = new ResourceRelation();
+        rel.setId(id);
+        rel.setOrganizationId(ORG_ID);
+        rel.setResourceId(NODE_ID);
+        rel.setSubjectType(AuthzConstants.SUBJECT_USER);
+        rel.setSubjectId(subjectId);
+        rel.setRelation(relation);
+        rel.setStatus(status);
+        rel.setGrantSource(AuthzConstants.GRANT_SOURCE_DIRECT);
+        return rel;
+    }
+
+    private static boolean paramsContainDate(Map<String, Object> params) {
+        if (params == null) {
+            return false;
+        }
+        for (Object value : params.values()) {
+            if (value instanceof Date) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static boolean paramsContain(Map<String, Object> params, Object expected) {
         if (params == null) {
             return false;
         }
         for (Object value : params.values()) {
-            if (expected.equals(value)) {
+            if (expected == null ? value == null : expected.equals(value)) {
                 return true;
             }
-            if (value instanceof Collection && ((Collection<?>) value).contains(expected)) {
+            if (expected != null && value instanceof Collection && ((Collection<?>) value).contains(expected)) {
                 return true;
             }
         }

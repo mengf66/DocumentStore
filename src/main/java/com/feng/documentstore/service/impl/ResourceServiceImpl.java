@@ -284,6 +284,89 @@ public class ResourceServiceImpl implements ResourceService {
         purgeTrashCohort(organizationId, node, now);
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void share(Long organizationId, Long actorUserId, Long resourceId, Long targetUserId, String relation) {
+        requireActor(organizationId, actorUserId);
+        if (targetUserId == null || targetUserId.longValue() <= 0L || StringUtils.isBlank(relation)) {
+            throw new BusinessException(ErrorCode.NULL_ERROR);
+        }
+        String rel = relation.trim();
+        if (!isShareRelation(rel)) {
+            throw new BusinessException(ErrorCode.NULL_ERROR);
+        }
+        ResourceNode node = requireNodeInOrg(organizationId, resourceId);
+        rejectIfPurged(node);
+        requireAllowed(actorUserId, organizationId, resourceId, AuthzConstants.ACTION_SHARE);
+        Date now = new Date();
+        ResourceRelation existing = findUserRelation(resourceId, targetUserId);
+        if (existing == null) {
+            ResourceRelation row = new ResourceRelation();
+            row.setOrganizationId(organizationId);
+            row.setResourceId(resourceId);
+            row.setSubjectType(AuthzConstants.SUBJECT_USER);
+            row.setSubjectId(targetUserId);
+            row.setRelation(rel);
+            row.setExpiresAt(null);
+            row.setGrantedBy(actorUserId);
+            row.setGrantSource(AuthzConstants.GRANT_SOURCE_DIRECT);
+            row.setStatus(AuthzConstants.STATUS_ACTIVE);
+            row.setCreatedAt(now);
+            row.setRevokedAt(null);
+            resourceRelationMapper.insert(row);
+            return;
+        }
+        // uk_rel is (resource_id, subject_type, subject_id): update in place, including REVOKED → ACTIVE.
+        UpdateWrapper<ResourceRelation> uw = new UpdateWrapper<ResourceRelation>();
+        uw.eq("id", existing.getId())
+                .set("relation", rel)
+                .set("status", AuthzConstants.STATUS_ACTIVE)
+                .set("granted_by", actorUserId)
+                .set("grant_source", AuthzConstants.GRANT_SOURCE_DIRECT)
+                .set("revoked_at", null);
+        resourceRelationMapper.update(null, uw);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void revokeShare(Long organizationId, Long actorUserId, Long resourceId, Long targetUserId) {
+        requireActor(organizationId, actorUserId);
+        if (targetUserId == null || targetUserId.longValue() <= 0L) {
+            throw new BusinessException(ErrorCode.NULL_ERROR);
+        }
+        ResourceNode node = requireNodeInOrg(organizationId, resourceId);
+        rejectIfPurged(node);
+        requireAllowed(actorUserId, organizationId, resourceId, AuthzConstants.ACTION_SHARE);
+        ResourceRelation existing = findUserRelation(resourceId, targetUserId);
+        if (existing == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        if (AuthzConstants.STATUS_REVOKED.equals(existing.getStatus())) {
+            return;
+        }
+        Date now = new Date();
+        UpdateWrapper<ResourceRelation> uw = new UpdateWrapper<ResourceRelation>();
+        uw.eq("id", existing.getId())
+                .set("status", AuthzConstants.STATUS_REVOKED)
+                .set("revoked_at", now);
+        resourceRelationMapper.update(null, uw);
+    }
+
+    @Override
+    public List<ResourceRelation> listAcl(Long organizationId, Long actorUserId, Long resourceId) {
+        requireActor(organizationId, actorUserId);
+        ResourceNode node = requireNodeInOrg(organizationId, resourceId);
+        rejectIfPurged(node);
+        requireAllowed(actorUserId, organizationId, resourceId, AuthzConstants.ACTION_SHARE);
+        List<ResourceRelation> rows = resourceRelationMapper.selectList(
+                new QueryWrapper<ResourceRelation>()
+                        .eq("resource_id", resourceId)
+                        .eq("subject_type", AuthzConstants.SUBJECT_USER)
+                        .eq("status", AuthzConstants.STATUS_ACTIVE)
+                        .orderByAsc("id"));
+        return rows == null ? Collections.<ResourceRelation>emptyList() : rows;
+    }
+
     /**
      * One UUID for this trash. Only ACTIVE descendants are updated, so an already TRASHED child keeps its cohort.
      */
@@ -463,6 +546,25 @@ public class ResourceServiceImpl implements ResourceService {
         rel.setCreatedAt(now);
         rel.setRevokedAt(null);
         resourceRelationMapper.insert(rel);
+    }
+
+    private ResourceRelation findUserRelation(Long resourceId, Long targetUserId) {
+        List<ResourceRelation> rows = resourceRelationMapper.selectList(
+                new QueryWrapper<ResourceRelation>()
+                        .eq("resource_id", resourceId)
+                        .eq("subject_type", AuthzConstants.SUBJECT_USER)
+                        .eq("subject_id", targetUserId)
+                        .last("LIMIT 1"));
+        if (rows == null || rows.isEmpty()) {
+            return null;
+        }
+        return rows.get(0);
+    }
+
+    private static boolean isShareRelation(String relation) {
+        return AuthzConstants.REL_VIEWER.equals(relation)
+                || AuthzConstants.REL_EDITOR.equals(relation)
+                || AuthzConstants.REL_OWNER.equals(relation);
     }
 
     private List<Long> descendantIds(Long ancestorId) {
