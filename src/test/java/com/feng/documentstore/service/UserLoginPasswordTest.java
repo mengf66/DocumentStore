@@ -1,5 +1,6 @@
 package com.feng.documentstore.service;
 
+import com.feng.documentstore.interceptor.JwtInterceptor;
 import com.feng.documentstore.model.domain.User;
 import com.feng.documentstore.service.impl.UserServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,5 +49,33 @@ class UserLoginPasswordTest {
         user.setPassword("stored-plain");
         assertFalse(userService.matchesPassword(user, "other"));
         assertEquals("stored-plain", user.getPassword());
+    }
+
+    @Test
+    void bcryptHashSubmittedAsPasswordDoesNotMatchOrRehash() {
+        String hash = passwordEncoder.encode("secret");
+        User user = new User();
+        user.setPassword(hash);
+        assertFalse(userService.matchesPassword(user, hash));
+        assertEquals(hash, user.getPassword());
+    }
+
+    @Test
+    void nullTokenVersionCoercedToZero() {
+        assertEquals(0, JwtInterceptor.effectiveTokenVersion(null));
+        assertEquals(3, JwtInterceptor.effectiveTokenVersion(3));
+    }
+
+    @Test
+    void loginNormalizeSetsNullTokenVersionToZero() {
+        User user = new User();
+        user.setTokenVersion(null);
+        UserServiceImpl.ensureTokenVersion(user);
+        assertEquals(0, user.getTokenVersion());
+        assertEquals(0, JwtInterceptor.effectiveTokenVersion(user.getTokenVersion()));
+
+        user.setTokenVersion(5);
+        UserServiceImpl.ensureTokenVersion(user);
+        assertEquals(5, user.getTokenVersion());
     }
 }

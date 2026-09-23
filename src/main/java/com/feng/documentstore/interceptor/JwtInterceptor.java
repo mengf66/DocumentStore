@@ -33,8 +33,7 @@ public class JwtInterceptor implements HandlerInterceptor {
                 User user = userMapper.selectById(userId);
                 if (user != null
                         && AccountStatus.ACTIVE.name().equals(user.getStatus())
-                        && user.getTokenVersion() != null
-                        && user.getTokenVersion() == tv) {
+                        && effectiveTokenVersion(user.getTokenVersion()) == tv) {
                     request.setAttribute("userId", userId);
                     return true;
                 }
@@ -45,6 +44,11 @@ public class JwtInterceptor implements HandlerInterceptor {
         response.setContentType("application/json");
         response.getWriter().write("{\"code\": 401, \"message\": \"Unauthorized: Invalid or expired token\"}");
         return false;
+    }
+
+    /** Null DB token_version is treated as 0 (matches login minting). */
+    public static int effectiveTokenVersion(Integer tokenVersion) {
+        return tokenVersion == null ? 0 : tokenVersion;
     }
 
     @Override

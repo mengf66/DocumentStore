@@ -96,14 +96,15 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
 
         stringRedisTemplate.delete(retryRedisKey);
 
+        ensureTokenVersion(user);
+
         user.setLastLoginTime(user.getLatestLoginTime());
         user.setLastLoginIp(user.getLatestLoginIp());
         user.setLatestLoginTime(new Date());
         user.setLatestLoginIp("127.0.0.1");
         userMapper.updateById(user);
 
-        int tokenVersion = user.getTokenVersion() == null ? 0 : user.getTokenVersion();
-        String token = jwtUtil.generateToken(user.getId(), tokenVersion);
+        String token = jwtUtil.generateToken(user.getId(), user.getTokenVersion());
 
         SafetyUser safetyUser = BeanUtil.copyProperties(user, SafetyUser.class);
         safetyUser.setToken(token);
@@ -114,7 +115,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
     }
 
     /**
-     * BCrypt match; one-time plaintext upgrade when stored password is still plain.
+     * BCrypt match; one-time plaintext upgrade only when stored value is not a BCrypt hash.
      * On plaintext success, sets user.password to BCrypt hash (caller persists).
      */
     public boolean matchesPassword(User user, String rawPassword) {
@@ -122,18 +123,31 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         if (stored == null || rawPassword == null) {
             return false;
         }
-        try {
-            if (passwordEncoder.matches(rawPassword, stored)) {
-                return true;
+        if (isBcryptHash(stored)) {
+            try {
+                return passwordEncoder.matches(rawPassword, stored);
+            } catch (IllegalArgumentException e) {
+                return false;
             }
-        } catch (IllegalArgumentException ignored) {
-            // stored value is not a valid BCrypt hash; fall through to plaintext upgrade
         }
         if (stored.equals(rawPassword)) {
             user.setPassword(passwordEncoder.encode(rawPassword));
             return true;
         }
         return false;
+    }
+
+    /** Persistable default so JWT claim and DB agree when token_version was null. */
+    public static void ensureTokenVersion(User user) {
+        if (user.getTokenVersion() == null) {
+            user.setTokenVersion(0);
+        }
+    }
+
+    static boolean isBcryptHash(String stored) {
+        return stored.startsWith("$2a$")
+                || stored.startsWith("$2b$")
+                || stored.startsWith("$2y$");
     }
 
     public void updateRetryTimes(String studentNumber, int times) {
