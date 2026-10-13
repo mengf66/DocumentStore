@@ -15,6 +15,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -25,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -89,6 +91,52 @@ class UserRegisterTest {
 
         assertEquals(ErrorCode.CONFLICT.getCode(), result.getCode());
         verify(userMapper, never()).insert(any(User.class));
+    }
+
+    @Test
+    void register_concurrentDuplicate_uniqueKey_returnsConflict() {
+        when(userMapper.selectOne(any(Wrapper.class))).thenReturn(null);
+        when(userMapper.insert(any(User.class))).thenThrow(new DuplicateKeyException("uk_user_student_number"));
+
+        R<SafetyUser> result = userService.register("race-user", "pass", "Carol");
+
+        assertEquals(ErrorCode.CONFLICT.getCode(), result.getCode());
+    }
+
+    @Test
+    void changePassword_wrongOld_doesNotUpdate() {
+        User user = new User();
+        user.setId(7L);
+        user.setPassword(passwordEncoder.encode("old-pass"));
+        when(userMapper.selectById(7L)).thenReturn(user);
+
+        R<Void> result = userService.changePassword(7L, "not-old", "new-pass");
+
+        assertEquals(ErrorCode.USER_PASSWORD_ERROR.getCode(), result.getCode());
+        verify(userMapper, never()).updatePasswordAndBumpTokenVersion(any(), any());
+    }
+
+    @Test
+    void changePassword_ok_storesBcryptAndBumpsTokenVersion() {
+        User user = new User();
+        user.setId(7L);
+        user.setPassword(passwordEncoder.encode("old-pass"));
+        when(userMapper.selectById(7L)).thenReturn(user);
+
+        R<Void> result = userService.changePassword(7L, "old-pass", "new-pass");
+
+        assertEquals(0, result.getCode());
+        ArgumentCaptor<String> hash = ArgumentCaptor.forClass(String.class);
+        verify(userMapper).updatePasswordAndBumpTokenVersion(eq(7L), hash.capture());
+        assertTrue(passwordEncoder.matches("new-pass", hash.getValue()));
+    }
+
+    @Test
+    void logoutAll_bumpsTokenVersion() {
+        R<Void> result = userService.logoutAll(7L);
+
+        assertEquals(0, result.getCode());
+        verify(userMapper).bumpTokenVersion(7L);
     }
 
     @Test

@@ -15,6 +15,7 @@ import com.feng.documentstore.utils.JwtUtil;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -32,12 +33,6 @@ import java.util.concurrent.TimeUnit;
 @Service
 public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         implements UserService {
-
-    /**
-     * 盐值，混淆密码
-     */
-    @Value("${login.secret-salt}")
-    private String salt;
 
     @Value("${login.retry-time}")
     private int retryTimes;
@@ -75,10 +70,41 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User>
         Date now = new Date();
         user.setCreateTime(now);
         user.setUpdateTime(now);
-        userMapper.insert(user);
+        try {
+            userMapper.insert(user);
+        } catch (DuplicateKeyException e) {
+            // uk_user_student_number: concurrent register with the same login name
+            return R.failed(ErrorCode.CONFLICT);
+        }
 
         SafetyUser safetyUser = BeanUtil.copyProperties(user, SafetyUser.class);
         return R.ok(safetyUser);
+    }
+
+    @Override
+    public R<Void> changePassword(Long userId, String oldPassword, String newPassword) {
+        if (userId == null || StringUtils.isAnyEmpty(oldPassword, newPassword)) {
+            return R.failed(ErrorCode.NULL_ERROR);
+        }
+        User user = userMapper.selectById(userId);
+        if (user == null) {
+            return R.failed(ErrorCode.UNAUTHORIZED);
+        }
+        // matchesPassword may rewrite user.password for plaintext upgrade; the new hash replaces it anyway.
+        if (!matchesPassword(user, oldPassword)) {
+            return R.failed(ErrorCode.USER_PASSWORD_ERROR);
+        }
+        userMapper.updatePasswordAndBumpTokenVersion(userId, passwordEncoder.encode(newPassword));
+        return R.ok(null);
+    }
+
+    @Override
+    public R<Void> logoutAll(Long userId) {
+        if (userId == null) {
+            return R.failed(ErrorCode.NULL_ERROR);
+        }
+        userMapper.bumpTokenVersion(userId);
+        return R.ok(null);
     }
 
     @Override

@@ -1,14 +1,18 @@
 package com.feng.documentstore.controller;
 
 import com.feng.documentstore.common.ErrorCode;
+import com.feng.documentstore.model.request.ChangePasswordRequest;
 import com.feng.documentstore.model.request.LoginUserRequest;
 import com.feng.documentstore.model.request.RegisterUserRequest;
 import com.feng.documentstore.model.response.SafetyUser;
 import com.baomidou.mybatisplus.extension.api.R;
 import com.feng.documentstore.service.UserService;
+import com.feng.documentstore.utils.RequestAuth;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
+
+import javax.servlet.http.HttpServletRequest;
 
 /**
  * @author FengMeng
@@ -51,5 +55,25 @@ public class UserController {
             return R.failed(ErrorCode.NULL_ERROR);
         }
         return userService.register(request.getStudentNumber(), request.getPassword(), request.getName());
+    }
+
+    /**
+     * Change own password. Bumps token_version: this and every other session must log in again.
+     */
+    @PostMapping("password")
+    public R<Void> changePassword(@RequestBody ChangePasswordRequest body, HttpServletRequest request) {
+        Long userId = RequestAuth.userId(request);
+        if (body == null) {
+            return R.failed(ErrorCode.NULL_ERROR);
+        }
+        return userService.changePassword(userId, body.getOldPassword(), body.getNewPassword());
+    }
+
+    /**
+     * Sign out on every device by bumping token_version.
+     */
+    @PostMapping("logout-all")
+    public R<Void> logoutAll(HttpServletRequest request) {
+        return userService.logoutAll(RequestAuth.userId(request));
     }
 }

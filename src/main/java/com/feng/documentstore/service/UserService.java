@@ -18,4 +18,14 @@ public interface UserService extends IService<User> {
      * Minimal register: no org membership. Login name goes in student_number.
      */
     R<SafetyUser> register(String studentNumber, String password, String name);
+
+    /**
+     * Verifies the old password, stores a new BCrypt hash, and bumps token_version (all sessions end).
+     */
+    R<Void> changePassword(Long userId, String oldPassword, String newPassword);
+
+    /**
+     * Bumps token_version so every issued JWT for this user is rejected.
+     */
+    R<Void> logoutAll(Long userId);
 }
