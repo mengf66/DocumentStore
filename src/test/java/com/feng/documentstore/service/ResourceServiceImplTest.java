@@ -227,6 +227,41 @@ class ResourceServiceImplTest {
     }
 
     @Test
+    void restore_unavailableParent_personalKeepsInherit() {
+        Long missingParentId = 999L;
+        ResourceNode trashed = node(NODE_ID, missingParentId, AuthzConstants.RESOURCE_DOCUMENT,
+                AuthzConstants.STATUS_TRASHED);
+        trashed.setInheritanceMode(AuthzConstants.INHERIT);
+        ResourceNode oldParent = node(missingParentId, PARENT_ID, AuthzConstants.RESOURCE_FOLDER,
+                AuthzConstants.STATUS_TRASHED);
+        ResourceNode root = node(PARENT_ID, null, AuthzConstants.RESOURCE_SPACE_ROOT, AuthzConstants.STATUS_ACTIVE);
+
+        when(resourceNodeMapper.selectById(NODE_ID)).thenReturn(trashed);
+        when(resourceNodeMapper.selectById(missingParentId)).thenReturn(oldParent);
+        when(resourceNodeMapper.selectById(PARENT_ID)).thenReturn(root);
+        when(authorizationService.check(USER_ID, ORG_ID, NODE_ID, AuthzConstants.ACTION_RESTORE)).thenReturn(allow());
+        when(spaceMapper.selectById(SPACE_ID)).thenReturn(space(AuthzConstants.SPACE_PERSONAL, USER_ID));
+        when(resourceNodeMapper.selectBatchIds(any())).thenReturn(Collections.singletonList(trashed));
+
+        resourceService.restore(ORG_ID, USER_ID, NODE_ID);
+
+        @SuppressWarnings("rawtypes")
+        ArgumentCaptor<UpdateWrapper> updateCaptor = ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(resourceNodeMapper, times(2)).update(isNull(), updateCaptor.capture());
+        boolean sawReparent = false;
+        for (UpdateWrapper<?> update : updateCaptor.getAllValues()) {
+            String sqlSet = update.getSqlSet();
+            assertNotNull(sqlSet);
+            if (sqlSet.contains("parent_id")) {
+                assertTrue(!sqlSet.contains("inheritance_mode"));
+                assertTrue(paramsContain(update.getParamNameValuePairs(), PARENT_ID));
+                sawReparent = true;
+            }
+        }
+        assertTrue(sawReparent);
+    }
+
+    @Test
     void purge_activeNode_isConflict() {
         ResourceNode live = node(NODE_ID, PARENT_ID, AuthzConstants.RESOURCE_DOCUMENT, AuthzConstants.STATUS_ACTIVE);
         when(resourceNodeMapper.selectById(NODE_ID)).thenReturn(live);
