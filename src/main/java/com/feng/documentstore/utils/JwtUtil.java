@@ -7,12 +7,15 @@ import io.jsonwebtoken.security.Keys;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import javax.annotation.PostConstruct;
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
 
 @Component
 public class JwtUtil {
+
+    private static final int MIN_KEY_BYTES = 32;
 
     @Value("${jwt.secret-key}")
     private String secretKey;
@@ -65,13 +68,19 @@ public class JwtUtil {
                 .getBody();
     }
 
+    @PostConstruct
+    void checkKey() {
+        signingKey();
+    }
+
     private SecretKey signingKey() {
+        if (secretKey == null) {
+            throw new IllegalStateException("jwt.secret-key is not configured");
+        }
         byte[] keyBytes = secretKey.getBytes(StandardCharsets.UTF_8);
-        // HS256 requires >= 256-bit key
-        if (keyBytes.length < 32) {
-            byte[] padded = new byte[32];
-            System.arraycopy(keyBytes, 0, padded, 0, keyBytes.length);
-            keyBytes = padded;
+        // HS256 requires >= 256-bit key. Fail instead of zero-padding a weak key.
+        if (keyBytes.length < MIN_KEY_BYTES) {
+            throw new IllegalStateException("jwt.secret-key must be at least " + MIN_KEY_BYTES + " bytes");
         }
         return Keys.hmacShaKeyFor(keyBytes);
     }

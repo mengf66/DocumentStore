@@ -32,6 +32,9 @@ build/
 ### VS Code ###
 .vscode/
 
+### local secrets (Spring Boot loads ./config/application.yaml) ###
+/config/
+
 ### agent workspaces ###
 .worktrees/
 .superpowers/
